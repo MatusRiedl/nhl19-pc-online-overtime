@@ -7,6 +7,7 @@ import { connect, call } from './bridge.js';
 import { Backdrop, Header, TabBar, SupportStrip, HelpBar, Details, Question } from './shell.js';
 import { Rail } from './rail.js';
 import { SaveBar, EditsWindow, saveRoster, cardDraft } from './savebar.js';
+import { LogsWindow, ReportsNotice } from './logs.js';
 
 // Python moves to a tab itself (after a Patch with 31 teams, "Update it now" opens Patch): the event 'goto' (tab id)
 const goto = { pick: null };
@@ -177,6 +178,8 @@ function App() {
     ${IDS.map((id) => mods[id] && mods[id].mod && mods[id].mod.Modals
       && html`<${Boundary} key=${id} name=${id}><${mods[id].mod.Modals}/><//>`)}
     <${EditsWindow}/>
+    <${LogsWindow}/>
+    <${ReportsNotice}/>
     <${Question} dialog=${question} onAnswer=${(id, answer) => call('answer', id, answer)}/>
   </div>`;
 }

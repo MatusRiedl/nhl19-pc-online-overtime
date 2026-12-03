@@ -24,11 +24,13 @@ class LobbyError(Exception):
 
 class LobbyDown(LobbyError):
     """The lobby service did not answer (or did not speak JSON). `certificate`: this PC could not check its certificate
-    (net.certificate_failed), so the internet is fine and the PC's list of trusted certificates is not."""
+    (net.certificate_failed), so the internet is fine and the PC's list of trusted certificates is not. `name`: this PC
+    could not look the server's name up (net.name_failed, DNS), 1.01 O3."""
 
-    def __init__(self, text, certificate=False):
+    def __init__(self, text, certificate=False, name=False):
         super().__init__(text)
         self.certificate = certificate
+        self.name = name
 
 
 class LobbyRefused(LobbyError):
@@ -70,7 +72,8 @@ class LobbyClient:
         except urllib.error.HTTPError as err:
             raise self._refused(err.code, err.read()) from None
         except (urllib.error.URLError, OSError, ValueError) as err:
-            raise LobbyDown(f'the lobby service did not answer ({err})', net.certificate_failed(err)) from None
+            raise LobbyDown(f'the lobby service did not answer ({err})', net.certificate_failed(err),
+                            net.name_failed(err)) from None
         return self._json(raw)
 
     @staticmethod
@@ -148,7 +151,8 @@ class LobbyClient:
         except urllib.error.HTTPError as err:
             raise self._refused(err.code, err.read()) from None
         except (urllib.error.URLError, OSError, ValueError) as err:
-            raise LobbyDown(f'the lobby service did not answer ({err})', net.certificate_failed(err)) from None
+            raise LobbyDown(f'the lobby service did not answer ({err})', net.certificate_failed(err),
+                            net.name_failed(err)) from None
         return self._json(raw)
 
     def settings(self, code, token, rules):

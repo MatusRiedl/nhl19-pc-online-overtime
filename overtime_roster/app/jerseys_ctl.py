@@ -13,6 +13,8 @@ Gear colours are shown as shades of one colour (equipment.shades: NHL 19's rows 
 2026-11-25: only the alternates changed). The team colours (exhibitionteams fe* and pres*, the menus' colours) are in
 the draft too; the gear that wore a team colour the draft changes follows it (equipment.proposal). "Worn with each
 jersey" shows the helmet and gloves of Home, Away and Alternate (equipment.jersey_gear: inferred from the rows).
+A colour row's change covers every piece wearing it unless some are left out under Worn on (gear_pieces, the draft's
+`only`: 1.01, P6): the rows are kept per piece (category), so Apply recolours piece by piece.
 
 The gear tables know Seattle as the custom team 499 (Rail.map_id('jerseys')); the game's Play Now copy of it (399)
 keeps the same rows in the stock table, so a recolour changes both. A team's gear is read 250 ms after the rail stops
@@ -54,6 +56,10 @@ FREE_AGENTS = 'Free agents have no team gear. Pick a team in the list.'
 NO_TEAM = 'Pick a team in the list.'
 NO_GEAR = 'This team has no gear of its own in the roster. Pick another team in the list.'
 NOT_A_COLOUR = 'Pick a colour from the list or the colour box.'
+PICK_FIRST = 'Pick a new colour for this row first, then leave out the pieces that keep theirs.'
+ONE_PIECE = 'Keep one piece at least. Back takes the whole row back.'
+NOT_A_PIECE = 'That piece does not wear this colour.'
+NOT_HERE = "That colour is not on this team's gear."
 WAIT = "Wait for the team's gear to show, then try again."
 NOTHING = "Nothing to apply: change a colour, copy a team's gear or fit the sticks first."
 SAME = 'The gear wears the team colours already.'
@@ -141,8 +147,9 @@ def _later(delay, fn):
 
 class JerseysCtl(Part):
     SLICES = {'jerseys': 'view'}
-    CALLS = {'gear_recolour': 'recolour', 'gear_propose': 'propose', 'gear_copy': 'copy', 'gear_sticks': 'sticks',
-             'gear_team_colour': 'team_colour', 'jerseys_apply': 'apply', 'jerseys_undo': 'take_back'}
+    CALLS = {'gear_recolour': 'recolour', 'gear_pieces': 'pieces', 'gear_propose': 'propose', 'gear_copy': 'copy',
+             'gear_sticks': 'sticks', 'gear_team_colour': 'team_colour', 'jerseys_apply': 'apply',
+             'jerseys_undo': 'take_back'}
     TAB = 'jerseys'
 
     def __init__(self, ctl):
@@ -313,7 +320,7 @@ class JerseysCtl(Part):
 
     # --- the draft ---------------------------------------------------------------------------------------------------
     def draft(self, team):
-        return self.held.get(team) or {'copy': None, 'map': {}, 'sticks': False, 'team': {}}
+        return self.held.get(team) or {'copy': None, 'map': {}, 'sticks': False, 'team': {}, 'only': {}}
 
     # --- the team colours --------------------------------------------------------------------------------------------
     def colour_rows(self, team):
@@ -370,6 +377,26 @@ class JerseysCtl(Part):
         out = {a: b for a, b in self.following(team).items() if a in here}
         out.update((a, b) for a, b in self.draft(team)['map'].items() if a in here)
         return {a: b for a, b in out.items() if a != b}
+
+    def only(self, team):
+        """{gear colour: [categories]} of the draft's colour changes that leave pieces out (gear_pieces)."""
+        moved = self.mapping(team)
+        return {a: cats for a, cats in (self.draft(team).get('only') or {}).items() if a in moved}
+
+    def piece_maps(self, team):
+        """{category: {old: new}}: the draft's colour changes piece by piece, the pieces a row leaves out left out."""
+        start = self.start(team)
+        moved, only = self.mapping(team), self.only(team)
+        return {cat: {a: b for a, b in moved.items() if a not in only or cat in only[a]}
+                for cat in (start['pieces'] if start else ())}
+
+    def only_text(self, team, colour, lower=True):
+        """' (helmet only)', ' (helmet and gloves only)' of a colour change that leaves pieces out, else ''."""
+        cats = self.only(team).get(colour)
+        if not cats:
+            return ''
+        names = [name.lower() if lower else name for cat, name in PIECES if cat in cats]
+        return f" ({' and '.join(names) if len(names) < 3 else ', '.join(names)} only)"
 
     def touched(self, team):
         """The team's draft would change the roster. Under the lock."""
@@ -434,9 +461,11 @@ class JerseysCtl(Part):
         moved = self.mapping(team)
         if len(moved) == 1 and not parts:
             (a, b), = moved.items()
-            parts.append(f'gear colour {hx(a)} to {hx(b)}')
+            parts.append(f'gear colour {hx(a)} to {hx(b)}{self.only_text(team, a)}')
         elif moved:
-            parts.append(f"{plural(len(moved), 'gear colour')} changed")
+            texts = {self.only_text(team, a) for a in moved}
+            text = texts.pop() if len(texts) == 1 else ' (some on fewer pieces)' if texts - {''} else ''
+            parts.append(f"{plural(len(moved), 'gear colour')} changed{text}")
         n = len(self.sticks_of(team)) if d['sticks'] else 0
         if n:
             parts.append(f"{plural(n, 'stick')} fitted to the team colours")
@@ -483,7 +512,8 @@ class JerseysCtl(Part):
         order = [cat for cat, _name in PIECES]
         follow = self.following(team)
         now = self.team_now(team)
-        jerseys = self.jerseys(start, moved, team)
+        maps, only = self.piece_maps(team), self.only(team)
+        jerseys = self.jerseys(start, maps, team)
         worn = {}       # gear colour (hex) -> {piece name: [jersey labels]}: the jerseys whose figure parts wear it
         for j in jerseys:
             for part, keys in j['parts'].items():
@@ -495,13 +525,18 @@ class JerseysCtl(Part):
             hit = [m for m in members if m in moved]
             to = moved.get(a, moved[hit[0]] if hit else a)
             cats = sorted({cat for m in members for cat in where.get(m, [])}, key=order.index)
+            on = next((only[m] for m in hit if m in only), None)
+            on = [cat for cat in cats if cat in on] if on is not None else None
             slot = next((SLOTS[k] for k, x in enumerate(now) if x in members), '')
             palette.append({'from': hx(a), 'to': hx(to), 'zones': n, 'changed': bool(hit), 'name': EQ.colour_name(a),
                             'shades': [hx(m) for m in members], 'pieces': [names[cat] for cat in cats],
                             'follows': bool(hit) and all(m in follow and m not in d['map'] for m in hit),
                             'proposed': next((hx(prop[m]) for m in members if m in prop), None),
-                            'slot': slot, 'worn': worn.get(hx(a), {})})
-        pieces = [{'name': name, 'colours': [{'hex': hx(x), 'n': n} for x, n in laid_over(start['pieces'][cat], moved)]}
+                            'slot': slot, 'worn': worn.get(hx(a), {}),
+                            'only': [names[cat] for cat in on] if on is not None else None,
+                            'parts': [PART_OF[cat] for cat in on if cat in PART_OF] if on is not None else None})
+        pieces = [{'name': name, 'colours': [{'hex': hx(x), 'n': n}
+                                             for x, n in laid_over(start['pieces'][cat], maps.get(cat, {}))]}
                   for cat, name in PIECES if cat in start['pieces']]
         n_prop = len(prop)
         tm = self.team_moved(team)
@@ -562,9 +597,10 @@ class JerseysCtl(Part):
                     'nhl_teams': nhl_teams},
             touched=touched, can_apply=touched, mine=mine, can_undo=mine or touched)
 
-    def jerseys(self, start, moved, team=None):
+    def jerseys(self, start, maps, team=None):
         """[{label, pieces: [{name, colours}], parts: {part: [main, trim] gear colour keys}, sketch: {now, new}}]: the
-        helmet and gloves worn with each jersey (the draft laid over; equipment.jersey_gear), shades shown once. parts
+        helmet and gloves worn with each jersey (the draft laid over, piece by piece: `maps` {category: {old: new}},
+        piece_maps; equipment.jersey_gear), shades shown once. parts
         name, for each figure part (helmet, gloves, pads, blocker, trapper, gstick; PART_OF), the palette rows it wears:
         the most used colour of that gear row, the second and the third (a detail: Anaheim's goalie gear has one orange
         zone of 15), as palette 'from' keys (hex of a colour row, so the page paints the roster's colour under Now and
@@ -579,7 +615,8 @@ class JerseysCtl(Part):
         for k, (label, style, variant) in enumerate(EQ.team_jerseys(db, gid, table, relabel)):
             rows = EQ.jersey_gear(db, gid, style, variant, table)
             pieces = [{'name': name, 'colours': [hx(a) for a, _m, _n in
-                                                 EQ.shades(laid_over(counted(db, table, [rows[cat]]), moved))][:4]}
+                                                 EQ.shades(laid_over(counted(db, table, [rows[cat]]),
+                                                                     maps.get(cat, {})))][:4]}
                       for cat, name in PIECES[:2] if cat in rows]
             parts = {}
             for cat, row in rows.items():
@@ -613,8 +650,11 @@ class JerseysCtl(Part):
         try:
             with c.lock:
                 team = self._ready()
-                d = self.held.setdefault(team, {'copy': None, 'map': {}, 'sticks': False, 'team': {}})
+                d = self.held.setdefault(team, {'copy': None, 'map': {}, 'sticks': False, 'team': {}, 'only': {}})
                 reply, text, tone = fn(team, d)
+                if d.get('only'):       # a colour that no longer changes forgets the pieces it left out (P6 review)
+                    moved = self.mapping(team)
+                    d['only'] = {a: cats for a, cats in d['only'].items() if a in moved}
                 if d['copy'] is None and not d['map'] and not d['sticks'] and not d.get('team'):
                     self.held.pop(team, None)
                 self._last = None
@@ -653,10 +693,48 @@ class JerseysCtl(Part):
                 for m in members:
                     if a != b:
                         d['map'][m] = b
-                    elif m in follow:
-                        d['map'][m] = m         # kept as the roster has it: the team colours do not take it
                     else:
-                        d['map'].pop(m, None)
+                        d.setdefault('only', {}).pop(m, None)       # Back: every piece again
+                        if m in follow:
+                            d['map'][m] = m     # kept as the roster has it: the team colours do not take it
+                        else:
+                            d['map'].pop(m, None)
+            self._edited(team)
+            return {'ok': True}, '', ''
+        return self._draft_call(work)
+
+    def pieces(self, colour, names):
+        """gear_pieces(from, [piece names]): the pieces a colour row's change covers (1.01, P6: "apply a colour and the
+        helmet and chin strap and gloves all go to that solid colour"). Every piece wearing it again: the whole row."""
+        if not (isinstance(colour, str) and HEX.fullmatch(colour)) or not isinstance(names, (list, tuple)):
+            self.ctl.say(NOT_A_COLOUR, 'caution')
+            return {'error': NOT_A_COLOUR}
+        if not all(isinstance(n, str) for n in names):
+            self.ctl.say(NOT_A_PIECE, 'caution')
+            return {'error': NOT_A_PIECE}
+        a = int(colour.lstrip('#'), 16)
+        cat_of = {name: cat for cat, name in PIECES}
+
+        def work(team, d):
+            start = self.start(team)
+            members = next((g[1] for g in EQ.shades(start['palette']) if a in g[1]), ())
+            if not members:
+                raise EditError(NOT_HERE)
+            wearing = {cat for cat, colours in start['pieces'].items() for c, _n in colours if c in members}
+            moved = self.mapping(team)
+            if not any(m in moved for m in members):
+                raise EditError(PICK_FIRST)
+            if not names:
+                raise EditError(ONE_PIECE)
+            cats = {cat_of.get(n) for n in names}
+            if not cats <= wearing:
+                raise EditError(NOT_A_PIECE)
+            only = d.setdefault('only', {})
+            for m in members:
+                if cats == wearing:
+                    only.pop(m, None)
+                else:
+                    only[m] = sorted(cats)
             self._edited(team)
             return {'ok': True}, '', ''
         return self._draft_call(work)
@@ -711,7 +789,7 @@ class JerseysCtl(Part):
                 raise EditError('Pick a team in the list to copy from.') from None
             if frm is None or frm == team:
                 if d['copy'] is not None:
-                    d['copy'], d['map'] = None, {}
+                    d['copy'], d['map'], d['only'] = None, {}, {}
                 self._edited(team)
                 return {'ok': True}, '', ''
             theirs, own = self.places(frm), self.places(team)
@@ -726,7 +804,7 @@ class JerseysCtl(Part):
                            f"{self.name(team)} cannot take it yet. Pick another team."
                 self.errors[team] = text
                 return {'error': text}, text, 'bad'
-            d['copy'], d['map'] = frm, {}
+            d['copy'], d['map'], d['only'] = frm, {}, {}
             self._edited(team)
             return {'ok': True}, f"{poss(self.name(frm))} gear is in. Recolour it if you like, then Apply.", 'info'
         return self._draft_call(work)
@@ -819,7 +897,8 @@ class JerseysCtl(Part):
                 label = self.describe(team)
                 code = self.code(team)
                 places = self.places(team)
-                moved = self.mapping(team)
+                moved, maps = self.mapping(team), self.piece_maps(team)
+                limited = {a: self.only_text(team, a, lower=False) for a in moved}
                 src = {table: gid for table, gid in self.places(d['copy'])} if d['copy'] is not None else {}
                 fit = d['sticks'] and bool(self.sticks_of(team))
                 tm, now, crows = self.team_moved(team), self.team_now(team), self.colour_rows(team)
@@ -833,9 +912,11 @@ class JerseysCtl(Part):
                             n = EQ.copy_gear(db, src[table], gid, table)
                             details.append((f'{code} gear', 'own', f"{poss(self.name(d['copy']))} ({n} rows)"))
                     for table, gid in places:
-                        EQ.recolour(db, gid, moved, table, setter=setter)
+                        for cat, m in maps.items():     # piece by piece: a row may leave pieces out (gear_pieces)
+                            if m:
+                                EQ.recolour(db, gid, m, table, categories=(cat,), setter=setter)
                     for a, b in moved.items():
-                        details.append((f'{code} gear colour', hx(a), hx(b)))
+                        details.append((f'{code} gear colour', hx(a), hx(b) + limited[a]))
                     put = setter or (lambda tb, r, f, v: db[tb].set(r, f, v))
                     for k, new in sorted(tm.items()):
                         for table, row in crows:

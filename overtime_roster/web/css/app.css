@@ -172,7 +172,7 @@ a:hover { color: var(--accent-hi); text-decoration: underline; }
 .sup-text { min-width: 0; font-size: 13.5px; line-height: 1.2; color: var(--text-2); white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .sup-short { display: none; }
-.support .discord, .support .kofi { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px;
+.support .discord, .support .kofi, .support .logs { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px;
   padding: 0 13px 0 10px; border: 0; border-radius: 999px; color: #fff; font: inherit; font-size: 12.5px; font-weight: 700;
   letter-spacing: .02em; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .3);
   transition: transform .16s var(--ease), filter .16s, background .16s; }
@@ -183,16 +183,24 @@ a:hover { color: var(--accent-hi); text-decoration: underline; }
 .support .kofi .cup { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px;
   border-radius: 50%; background: rgba(255, 248, 240, .18); font-size: 11.5px; line-height: 1;
   font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
-.support .discord:hover, .support .kofi:hover { transform: translateY(-1px); filter: brightness(1.08); }
-.support .discord:active, .support .kofi:active { transform: translateY(0); filter: brightness(.95); }
-.support .discord:focus-visible, .support .kofi:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 2px; }
+.support .discord:hover, .support .kofi:hover, .support .logs:hover { transform: translateY(-1px); filter: brightness(1.08); }
+.support .discord:active, .support .kofi:active, .support .logs:active { transform: translateY(0); filter: brightness(.95); }
+.support .discord:focus-visible, .support .kofi:focus-visible, .support .logs:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 2px; }
+/* Logs (1.01, logs.js): a plain tile, a red dot while the newest game crashed and no report of it went */
+.support .logs { position: relative; padding: 0 13px 0 9px; background: var(--tile-hi); box-shadow: inset 0 0 0 1px var(--line-hi); }
+.support .logs svg { width: 15px; height: 15px; flex: none; }
+.support .logs .dot { position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--bad); box-shadow: 0 0 0 2px var(--panel-deep); }
 @media (max-width: 900px) { .sup-long { display: none; } .sup-short { display: inline; } }
+@media (max-width: 640px) { .sup-text, .sup-heart { display: none; } .support { padding-left: 3px; } }
+/* a phone-wide window (375 px): the Logs pill ran past the edge; the coffee and Discord pills keep their marks only */
+@media (max-width: 480px) { .support .kofi .t, .support .discord .t { display: none; } .support .discord { padding: 0 10px; } }
 /* short windows: the strip costs a row, so it is a step smaller and the tab row gives some of its margin back */
 @media (max-height: 720px) {
   .tabs:has(+ .support) { margin-bottom: 3px; }
   .support { margin-bottom: 6px; padding: 2px 2px 2px 12px; gap: 8px; }
   .sup-text { font-size: 12.5px; }
-  .support .discord, .support .kofi { height: 24px; font-size: 12px; }
+  .support .discord, .support .kofi, .support .logs { height: 24px; font-size: 12px; }
 }
 
 /* --- the stage holding the tabs ------------------------------------------------------------------------------------- */
@@ -589,3 +597,31 @@ button.order-step:hover { color: var(--text); }
 .tabset button.tab-multiplayer:hover, .tabset button.tab-multiplayer.on { filter: brightness(1.15); }
 @keyframes tab-shine { 0%, 100% { background-position: 100% 0; } 50% { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) { .tabset button.tab-multiplayer { animation: none; background-position: 50% 0; } }
+
+/* --- the Logs window (1.01, logs.js) ------------------------------------------------------------------------------ */
+.logs-win .m-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.logs-win .m-buttons { flex-wrap: wrap; }
+.lg-last { margin: 0; color: var(--text-soft); }
+.lg-last.bad { padding: 8px 10px; border-radius: 6px; background: rgba(230, 0, 65, .1); box-shadow: inset 0 0 0 1px rgba(230, 0, 65, .45); }
+.lg-last.bad p { margin: 0; }
+.lg-rid { font-family: Consolas, 'Cascadia Mono', monospace; color: var(--text); user-select: all; }
+.lg-line { display: block; margin-top: 6px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.lg-help { margin: 0; font-size: 13px; color: var(--text-2); }
+.lg-note { margin: 0; font-size: 13.5px; }
+.lg-note.good { color: var(--good); }
+.lg-note.bad { color: var(--bad); }
+.lg-files { display: flex; flex-direction: column; gap: 8px; }
+.lg-gh { font-size: 11.5px; color: var(--text-3); margin-bottom: 2px; }
+.lg-file { display: flex; align-items: center; gap: 10px; min-height: var(--row-h); padding: 0 8px; border-radius: 4px;
+  background: var(--tile); }
+.lg-file + .lg-file { margin-top: 3px; }
+.lg-file .check { flex: 1; min-width: 0; }
+.lg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-meta { flex: none; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .lg-file { flex-wrap: wrap; padding: 4px 8px; gap: 2px 10px; }
+  .lg-meta { flex-basis: 100%; padding-left: 26px; }
+  .logs-win .m-buttons .sp { display: none; }
+  .logs-win .m-buttons .btn { flex: 1 1 auto; }
+}

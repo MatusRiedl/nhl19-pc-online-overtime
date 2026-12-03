@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from overtime_core import equipment as EQ, faces as F
+from overtime_core import equipment as EQ, faces as F, rosterupdate as RU
 from overtime_roster.app import controller as C, jobs, myedits, roster_card as RC, sources, update
 
 from test_update_go import DATA, Host, _template_save, view
@@ -299,3 +299,48 @@ def test_hand_set_lines_come_back_over_the_dealt_ones(app):
     s.edit('he left', lambda setter: setter('exhibitionrostertable', s.entry_row[b], 'team', 12))
     out = myedits.replay_lines(s, clock, kept)
     assert out['skipped'] and all('is not on' in x['why'] for x in out['skipped']), out
+
+
+@pytest.mark.game
+def test_a_kept_stored_overall_from_100_is_dropped(tmp_path):
+    """1.01 R1: c_overall / c_potential left the card; a 1.00 edits.json keeping them is not listed or put back as an
+    edit (it would change nothing and still say "1 put back"); a player kept for them alone is gone."""
+    path = str(tmp_path / 'edits.json')
+    only = {'id': {'first': 'A', 'last': 'One'}, 'card': {'ratings': {'c_overall': 90, 'c_potential': 66}}}
+    more = {'id': {'first': 'B', 'last': 'Two'}, 'card': {'num': 9, 'ratings': {'c_overall': 90, 'c_speed': 88}}}
+    face = {'id': {'first': 'C', 'last': 'Three'}, 'card': {'ratings': {'c_potential': 66}}, 'face': {'style': 2}}
+    plain = {'id': {'first': 'D', 'last': 'Four'}, 'card': {'num': 7}}
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump({'version': myedits.VERSION, 'players': {'a': only, 'b': more, 'c': face, 'd': plain}}, f)
+    kept = myedits.load(path)['players']
+    assert sorted(kept) == ['b', 'c', 'd']
+    assert kept['b']['card'] == {'num': 9, 'ratings': {'c_speed': 88}}
+    assert 'card' not in kept['c'] and kept['c']['face'] == {'style': 2}
+    assert kept['d'] == plain
+    assert myedits.words(kept['b']) == ['number #9', '1 rating']
+
+
+def test_a_lowered_potential_stays_through_the_update(app):
+    """1.01 R2: the update only ever raises a tier (rosterupdate._potential); a tier set by hand on the card is kept
+    like any card edit and put back after it, even a lower one."""
+    c = app
+    s = c.session
+    mcdavid = who(c, 'McDavid')
+    v = card(c, mcdavid)
+    low = 4 if v['tier'] != 4 else 5
+    b = s.bio(mcdavid)[1]
+    age = RU.T.GAME_YEAR - RU.YEAR_BASE - b['year']
+    assert RU.growth_tier(s.ai(b)[2]['skill_overall'], 'F', age) < low    # the update would raise it, but for My edits
+    assert c.calls['roster_apply']({'tier': low}) == {'ok': True, 'changes': 1}
+    c.calls['save_name']('Mine')
+    assert c.calls['save'](None) is None
+    kept = myedits.load()['players']
+    assert [e['card'] for e in kept.values()] == [{'tier': low}]
+    assert myedits.words(next(iter(kept.values()))) == [f"potential {RC.shown('tier', low)}"]
+    assert c.calls['update_go']() is None
+    r = view(c.host)['result']
+    assert r['kind'] == 'good', (r, c.host.lines[-30:])
+    assert {x['part']: x['text'] for x in r['lines']}['My edits'] == '1 put back.'
+    pi = by_name(c, 'Connor', 'McDavid')[0]
+    assert card(c, pi)['tier'] == low
+    assert s.ai(s.bio(pi)[1])[2]['growthtier'] == low

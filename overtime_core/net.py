@@ -5,6 +5,7 @@ them). A browser asks Windows to fetch a missing root; Python does not, so witho
 data pack and NHL.com fail on such a PC while the browser opens the same address (a tester's "SERVER not reachable",
 2026-11-03; NHL Legacy 0.7.0 had the same). Standard library only, certifi when it is there.
 """
+import socket
 import ssl
 import urllib.error
 import urllib.request
@@ -39,6 +40,17 @@ def urlopen(req, timeout):
     url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
     return urllib.request.urlopen(req, timeout=timeout,  # noqa: S310 (callers pass their own fixed bases)
                                   context=tls_context() if url.startswith('https:') else None)
+
+
+NAME_WORDS = ('getaddrinfo failed', 'name or service not known', 'nodename nor servname', 'name resolution',
+              'no address associated with hostname')
+
+
+def name_failed(err):
+    """True when `err` (an exception, or a URLError around one) is a failed name lookup (DNS): the server's name did
+    not turn into an address on this PC, so nothing reached the server (1.01 O3)."""
+    reason = getattr(err, 'reason', err) if isinstance(err, urllib.error.URLError) else err
+    return isinstance(reason, socket.gaierror) or any(w in str(err).lower() for w in NAME_WORDS)
 
 
 def certificate_failed(err):

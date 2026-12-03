@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from overtime_core import durable, gamefiles, overlay, sfo, xmlpatch
+from overtime_core import durable, gamefiles, net, overlay, sfo, xmlpatch
 
 from . import paths
 
@@ -631,6 +631,11 @@ LOG_FILE = os.path.join('log', 'shad_log.txt')
 LOG_HEAD = 1 << 20
 _SIGNED_IN = re.compile(rb"ConnectUser: user_id=\d+ signed in npid='([^'\r\n]{0,32})'(?: accountId=(\d{1,12}))?")
 _REJECTED = re.compile(rb'Login rejected error code (\d+)')
+# the pads of that run (controller.cpp TryOpenSDLControllers, pad.cpp scePadOpen): each pad SDL lists takes the next
+# slot, and slot N plays as the users.json user with player_index N (docs/notes/reports-100-20261129.md 3b): a virtual
+# pad or one pad listed twice puts the player's own pad in slot 2, so NHL 19 plays as user 1001 (1.01 plan F3)
+_PADS = re.compile(rb'TryOpenSDLControllers: (\d{1,2}) controllers are currently connected')
+_PAD_OPEN = re.compile(rb'scePadOpen: called user_id = (\d{1,9})')
 
 
 def shadnet_log(user_dir):
@@ -666,7 +671,26 @@ def shadnet_log(user_dir):
     out.update(branch=branch.group(1).decode('ascii', 'replace') if branch else '', own_config=flag(_CFG_OWN),
                shadnet_on=flag(_CFG_SHADNET), network_on=flag(_CFG_NET),
                disabled_globally=b'shadNet disabled globally' in head)
+    pads, opened = [int(m.group(1)) for m in _PADS.finditer(head)], _PAD_OPEN.search(head)
+    out.update(pads=max(pads) if pads else None, pad_user=int(opened.group(1)) if opened else None)
     return out
+
+
+def pad_warning(log, user_id):
+    """One sentence when shadPS4's last run (shadnet_log) played as another user than `user_id` (the player's own:
+    player_index 1, whose ShadNet sign-in and saves the app uses), with the number of pads it saw; '' otherwise (no
+    log, no pad opened yet, the same user). The emulator's fix (the pad pressed first is player 1) comes later; the app
+    never swaps player_index (that moves the app's own user too)."""
+    got = (log or {}).get('pad_user')
+    if not isinstance(got, int) or not isinstance(user_id, int) or isinstance(user_id, bool) or got == user_id:
+        return ''
+    pads = (log or {}).get('pads')
+    many = isinstance(pads, int) and not isinstance(pads, bool) and pads > 1
+    seen = f'shadPS4 saw {pads} pads, and yours came second' if many else 'Your pad did not get the first place'
+    return (f'NHL 19 played as user {got}, not as your user {user_id}, so your ShadNet sign-in and saves looked gone '
+            f'(they are still there). {seen}: a virtual pad (Steam Input, DS4Windows, reWASD, vJoy) or one pad on '
+            'both USB and Bluetooth takes the first place. Close it or unplug the other connection, then start NHL 19 '
+            'again.')
 
 
 _BRANCH = re.compile(rb'Run: Branch ([\x21-\x7e]{1,60})')
@@ -761,6 +785,9 @@ REDIRECTOR_PORT = 42230
 REDIRECTOR_PATH = '/redirector/getServerInstance'
 
 
+NAME_FAILED = 'name lookup failed'     # server_answers' why when the name did not turn into an address (DNS), 1.01 O3
+
+
 def server_answers(host, port=REDIRECTOR_PORT, timeout=4, tls=True):
     """(True, '') when `host` answers the game's first call as the Overtime server does (POST the redirector's
     getServerInstance, as deploy/README.md does it with curl -k: the game skips the certificate check too), else
@@ -779,7 +806,7 @@ def server_answers(host, port=REDIRECTOR_PORT, timeout=4, tls=True):
         r = conn.getresponse()
         body = r.read(64 * 1024)
     except (OSError, http.client.HTTPException, ValueError) as err:
-        return False, str(err) or type(err).__name__
+        return False, NAME_FAILED if net.name_failed(err) else str(err) or type(err).__name__
     finally:
         conn.close()
     if r.status == 200 and b'serverinstanceinfo' in body.lower():

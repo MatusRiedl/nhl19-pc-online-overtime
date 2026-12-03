@@ -569,10 +569,14 @@ def with_leagues(raw_db, schema, leagues):
 
 
 def capdefs_2026(raw, path=CAPDEFS_PATH):
-    """capdefs.brk with the 2026-27 money table, after checking it holds the stock one."""
+    """capdefs.brk with the 2026-27 money table, after checking it holds the stock one or ours (1.01, P1; a 1.00.0
+    report): a game folder whose boot.big already holds our copy (the patch folder copied in) is no reason to stop.
+    Any other table (another mod's, even with our floor and cap) raises: _build then leaves that file alone."""
     rows = f'<{12 * len(ROWS_STOCK)}H'
-    if (len(raw) < ROWS_AT + struct.calcsize(rows) or struct.unpack_from('<2H', raw, CAP_AT) != CAP_STOCK
-            or struct.unpack_from(rows, raw, ROWS_AT) != sum(ROWS_STOCK, ())):
+    if len(raw) < ROWS_AT + struct.calcsize(rows):
+        raise PatchError(f'league layer: {path} is not the capdefs.brk this patch knows')
+    table = struct.unpack_from('<2H', raw, CAP_AT), struct.unpack_from(rows, raw, ROWS_AT)
+    if table not in ((CAP_STOCK, sum(ROWS_STOCK, ())), (CAP_2026, sum(ROWS_2026, ()))):
         raise PatchError(f'league layer: {path} is not the capdefs.brk this patch knows')
     out = bytearray(raw)
     struct.pack_into('<2H', out, CAP_AT, *CAP_2026)
@@ -724,6 +728,11 @@ def _lists(path, entries):
     except (OSError, ValueError, struct.error):
         pass
     return False
+
+
+def served_database(game_dir):
+    """The default nhl_game.db the applied patch serves, or None (no database layer applied)."""
+    return _current_database(game_dir, _load_state(game_dir))
 
 
 def _current_database(game_dir, state):
@@ -879,16 +888,27 @@ def _build(game_dir, layers, pack=None, database=None, lang='eng_us', menus=None
                             'roster_bytes': len(roster),
                             'mode_rosters': sorted(os.path.basename(p) for p in modes)}
     if 'league' in layers:
+        money_skipped = ''
         for path, edit in ([(CAPDEFS_PATH, capdefs_2026), (SELECT_TEAM_PATH, select_team_2026),
                             (LIST_PATH, list_2026), (BAP_FLOW_PATH, bap_flow_2026), (BAP_TEAM_PATH, bap_team_2026)]
                            + [(p, salary_schema) for p in SALARY_SCHEMAS]):
             archive = textpack._winner(game_dir, path)
             with eb.EbArchive(archive) as arc:
                 raw = arc.read(path)
-            edits.setdefault(archive, {})[path] = edit(raw, path)
-        info['league'] = {'floor': CAP_2026[0] * 100_000, 'cap': CAP_2026[1] * 100_000,
-                          'lowest_salary': LOWEST_2026[0] * 1000, 'elc_max': ROWS_2026[3][0] * 1000,
-                          'alignment': 'SEA Pacific, UTA Central'}
+            try:
+                edits.setdefault(archive, {})[path] = edit(raw, path)
+            except PatchError:
+                if path != CAPDEFS_PATH:
+                    raise
+                # 1.01, P1: a money table this patch does not know (another mod's) stays as it is, and only it: the
+                # alignment and Be a Pro's 32 teams, which the 32-team roster needs, still go in
+                money_skipped = gamefiles.rel(game_dir, archive)    # (the right side raised first: no entry made)
+        info['league'] = {'alignment': 'SEA Pacific, UTA Central'}
+        if money_skipped:
+            info['league']['money_skipped'] = money_skipped
+        else:
+            info['league'].update(floor=CAP_2026[0] * 100_000, cap=CAP_2026[1] * 100_000,
+                                  lowest_salary=LOWEST_2026[0] * 1000, elc_max=ROWS_2026[3][0] * 1000)
     if 'menus' in layers:
         try:
             opts = menus_mod.options(menus)

@@ -4,6 +4,7 @@ import functools
 import hashlib
 import json
 import os
+import pathlib
 import sys
 import threading
 import time
@@ -102,19 +103,20 @@ def test_beta_versions_sort_before_their_release():
 def test_v0_50_0_is_offered_to_every_beta_and_0_10_0():
     from overtime_roster import VERSION
     v = selfupdate.parse_version(VERSION)
-    assert str(v) == '1.0.0' and VERSION == '1.00.0'    # v1.00.0, the full release: the padded minor reads as 0
-    assert v == selfupdate.parse_version('v1.00.0') == (1, 0, 0)
+    assert str(v) == '1.1.0' and VERSION == '1.01.0'    # v1.01.0: the padded minor reads as 1
+    assert v == selfupdate.parse_version('v1.01.0') == (1, 1, 0)
+    assert v > selfupdate.parse_version('1.00.0') and v > selfupdate.parse_version('1.00.1')
     assert v > selfupdate.parse_version('0.1.0-beta4') and v > selfupdate.parse_version('0.1.0')
-    assert v > selfupdate.parse_version('0.1.0-beta3') and v > selfupdate.parse_version('0.20.0') and v > selfupdate.parse_version('0.80.0') and v > selfupdate.parse_version('0.80.1') and v > selfupdate.parse_version('0.81.0') and v > selfupdate.parse_version('0.82.0') and v > selfupdate.parse_version('0.83.0') and v > selfupdate.parse_version('0.90.0') and v > selfupdate.parse_version('0.90.1') and v > selfupdate.parse_version('0.90.2') and v > selfupdate.parse_version('0.91.0') and v > selfupdate.parse_version('0.91.1') and v > selfupdate.parse_version('0.92.0') and v > selfupdate.parse_version('0.93.0') and v > selfupdate.parse_version('0.94.0') and v > selfupdate.parse_version('0.95.0') and v > selfupdate.parse_version('0.95.1') and v > selfupdate.parse_version('0.96.0') and v > selfupdate.parse_version('0.97.0') and v > selfupdate.parse_version('0.98.0') and v > selfupdate.parse_version('0.99.0') and v > selfupdate.parse_version('0.99.1') and v > selfupdate.parse_version('0.99.2') and v < selfupdate.parse_version('1.0.1') and v < selfupdate.parse_version('1.1.0')
+    assert v > selfupdate.parse_version('0.1.0-beta3') and v > selfupdate.parse_version('0.20.0') and v > selfupdate.parse_version('0.80.0') and v > selfupdate.parse_version('0.80.1') and v > selfupdate.parse_version('0.81.0') and v > selfupdate.parse_version('0.82.0') and v > selfupdate.parse_version('0.83.0') and v > selfupdate.parse_version('0.90.0') and v > selfupdate.parse_version('0.90.1') and v > selfupdate.parse_version('0.90.2') and v > selfupdate.parse_version('0.91.0') and v > selfupdate.parse_version('0.91.1') and v > selfupdate.parse_version('0.92.0') and v > selfupdate.parse_version('0.93.0') and v > selfupdate.parse_version('0.94.0') and v > selfupdate.parse_version('0.95.0') and v > selfupdate.parse_version('0.95.1') and v > selfupdate.parse_version('0.96.0') and v > selfupdate.parse_version('0.97.0') and v > selfupdate.parse_version('0.98.0') and v > selfupdate.parse_version('0.99.0') and v > selfupdate.parse_version('0.99.1') and v > selfupdate.parse_version('0.99.2') and v < selfupdate.parse_version('1.1.1') and v < selfupdate.parse_version('1.02.0')
     url = 'https://ot.puckpeak.com/app/latest.json'
     pages = {url: json.dumps({'version': VERSION, 'exe': 'OvertimeNHL19.exe'}),
              'https://ot.puckpeak.com/app/SHA256SUMS.txt': f"{'ab' * 32}  OvertimeNHL19.exe"}
     r = selfupdate.latest('0.1.0-beta4', url, pages.__getitem__, selfupdate.EXE_ASSET)
-    assert r is not None and r.text == '1.00.0'
-    assert selfupdate.latest('0.20.0', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.00.0'
-    # the players on 0.99.1 and 0.99.2 (the newest on /app before the full release) get 1.00.0
-    assert selfupdate.latest('0.99.1', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.00.0'
-    assert selfupdate.latest('0.99.2', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.00.0'
+    assert r is not None and r.text == '1.01.0'
+    assert selfupdate.latest('0.20.0', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.01.0'
+    # the players on 0.99.2 and 1.00.0 (the newest on /app before 1.01) get 1.01.0
+    assert selfupdate.latest('0.99.2', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.01.0'
+    assert selfupdate.latest('1.00.0', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.01.0'
     assert selfupdate.latest(VERSION, url, pages.__getitem__, selfupdate.EXE_ASSET) is None
 
 
@@ -368,14 +370,38 @@ def test_selftest_fails_when_a_web_file_is_missing(monkeypatch, tmp_path):
 
 
 def test_no_webview2_falls_back_to_the_browser(monkeypatch, tmp_path):
+    from overtime_roster.window import startlog
+    monkeypatch.setattr(startlog, '_begun', [])        # browser_because's start head stays in this test
     monkeypatch.setenv('OVERTIME_NO_WEBVIEW2', '1')
     assert not webview2.available()
     monkeypatch.setattr(app_main, 'have_pywebview', lambda: True)
     monkeypatch.setattr(app_main, 'run_window', lambda *a, **k: pytest.fail('window without WebView2'))
     used = []
-    monkeypatch.setattr(app_main, 'run_browser', lambda host, api, port, open_browser, quit=None: used.append(port) or 0)
+    monkeypatch.setattr(app_main, 'run_browser',
+                        lambda host, api, port, open_browser, quit=None, why=None: used.append((port, why)) or 0)
     assert app_main.main(port=4321, game_dir=str(tmp_path / 'no-game'), save_dir=str(tmp_path / 'no-saves')) == 0
-    assert used == [4321]
+    assert used == [(4321, 'OVERTIME_NO_WEBVIEW2=1 is set')]
+
+
+def test_the_browser_fallback_says_why_where_a_player_finds_it(monkeypatch, tmp_path):
+    """1.01, S2 (a 1.00.0 report: the app opened in the browser): the reason went to stderr, which the windowed exe
+    does not have. Now it goes to start.log (a start of its own: the window's start never ran) and to the box."""
+    from overtime_roster.window import startlog
+    monkeypatch.delenv('OVERTIME_NO_WEBVIEW2', raising=False)
+    monkeypatch.setattr(app_main, 'have_pywebview', lambda: True)
+    monkeypatch.setattr(webview2, 'why_not', lambda: 'Microsoft Edge WebView2 Runtime is not installed: get it at X')
+    monkeypatch.setattr(app_main, 'run_window', lambda *a, **k: pytest.fail('a window without WebView2'))
+    used = []
+    monkeypatch.setattr(app_main, 'run_browser',
+                        lambda host, api, port, open_browser, quit=None, why=None: used.append(why) or 0)
+    startlog.begin('an older start')
+    monkeypatch.setattr(startlog, '_begun', [])     # that start was another process's
+    assert app_main.main(game_dir=str(tmp_path / 'no-game'), save_dir=str(tmp_path / 'no-saves')) == 0
+    assert used == ['Microsoft Edge WebView2 Runtime is not installed: get it at X']
+    text = pathlib.Path(startlog.path()).read_text(encoding='utf-8')
+    assert text.count(startlog.HEAD) == 2
+    assert text.split(startlog.HEAD)[-1].splitlines()[1].endswith(
+        'browser: Microsoft Edge WebView2 Runtime is not installed: get it at X')
 
 
 def test_broken_window_falls_back_to_the_browser(monkeypatch, tmp_path):
@@ -386,9 +412,12 @@ def test_broken_window_falls_back_to_the_browser(monkeypatch, tmp_path):
         raise RuntimeError('WebView2 failed to initialise')
     monkeypatch.setattr(app_main, 'run_window', broken)
     used = []
-    monkeypatch.setattr(app_main, 'run_browser', lambda host, api, port, open_browser, quit=None: used.append(1) or 0)
+    monkeypatch.setattr(app_main, 'run_browser',
+                        lambda host, api, port, open_browser, quit=None, why=None: used.append(why) or 0)
     assert app_main.main(game_dir=str(tmp_path / 'no-game'), save_dir=str(tmp_path / 'no-saves')) == 0
-    assert used == [1]
+    assert used == ['the window could not start (WebView2 failed to initialise)']
+    from overtime_roster.window import startlog
+    assert 'browser: the window could not start' in pathlib.Path(startlog.path()).read_text(encoding='utf-8')
 
 
 def test_headless_browser_mode_stops_on_ok(monkeypatch, tmp_path):
@@ -401,10 +430,13 @@ def test_headless_browser_mode_stops_on_ok(monkeypatch, tmp_path):
     def box(title, text, ask=False, info=False):
         url = text.split('\n')[1]
         seen['page'] = urllib.request.urlopen(url, timeout=5).status
+        seen['text'] = text
         return False
     monkeypatch.setattr(webview2, 'message', box)
-    assert app_main.run_browser(host, api, open_browser=False, ready=lambda s: seen.setdefault('server', s)) == 0
+    assert app_main.run_browser(host, api, open_browser=False, ready=lambda s: seen.setdefault('server', s),
+                                why='the window could not start (boom)') == 0
     assert seen['page'] == 200
+    assert 'Why not a window of its own: the window could not start (boom)' in seen['text']
 
 
 # --- review fixes: the console exe's own file, busy jobs, shadPS4 during the download, sizes, the fallback's quit ---

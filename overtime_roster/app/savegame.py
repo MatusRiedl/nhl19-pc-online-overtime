@@ -14,6 +14,7 @@ Trailer: u32 unknown (not a CRC of the database we could identify), u32 0, u32 d
 Run 2026-10-16c: a RosterCustomN with version 45.0 lists as "CORRUPT CUSTOM ROSTER"; with 46.0 it lists and loads,
 whatever the table order. The game names it "Custom Roster <N+1>" there (FileDisplayName is not shown).
 """
+import hashlib
 import json
 import os
 import re
@@ -395,6 +396,21 @@ def repair_trailer(folder, template=None):
         if os.path.exists(tmp):
             shutil.rmtree(tmp, ignore_errors=True)
 
+
+def fingerprint(folder):
+    """sha256 of a save folder's INDEX and DATA files as they are on disk now (NHL 19 rewrites both when it saves the
+    roster), or '' when they cannot be read. Save compares it with the one taken when the roster was opened (1.01, F1:
+    a save over a roster the game changed since would replace the game's moves)."""
+    digest = hashlib.sha256()
+    try:
+        for rel in ('INDEX', 'DATA'):
+            with open(os.path.join(folder, rel), 'rb') as f:
+                for chunk in iter(lambda: f.read(1 << 20), b''):
+                    digest.update(chunk)
+            digest.update(b'|' + rel.encode('ascii') + b'|')
+    except OSError:
+        return ''
+    return digest.hexdigest()
 
 def backup(save_dir, dest):
     """Copy every save folder of the game into `dest` (a new folder). Returns the folders copied."""

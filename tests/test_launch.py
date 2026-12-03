@@ -1,6 +1,7 @@
 """launch.stop_emulator (lobby Ready restarts NHL 19) and launch.start's online-copy exe. Every process list, window
 and kill here is a fake: nothing touches a real process or window."""
 import ctypes
+import os
 import subprocess
 import sys
 import threading
@@ -521,3 +522,53 @@ def test_start_watches_the_window_of_a_real_launch(world, monkeypatch):   # noqa
     monkeypatch.setattr(launch, 'title_watch', lambda proc, **kw: seen.append(proc))
     proc = launch.start(str(world['emu']), str(world['game']), running=lambda: False, popen=FakePopen)
     assert seen == [proc] and proc.kw['env']['OVERTIME_WINDOW_TITLE'] == 'NHL 19'
+
+
+def test_outside_windows_the_emulators_stderr_is_kept_and_its_stdout_quiet(world, monkeypatch, tmp_path):  # noqa: F811
+    """1.01, plan L6: on Linux and macOS shadPS4's stderr (the loader, Vulkan, the driver, the AppImage) goes into
+    launch.output_path(), emptied at each start; its stdout is the log again (no size limit) and goes nowhere unless
+    the app runs in a terminal. No file there: the game starts as before. Windows: as before."""
+    monkeypatch.setattr(launch.paths, 'app_home', lambda: str(tmp_path / 'home'))
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    monkeypatch.setattr(launch, '_terminal', lambda: False)
+    out = tmp_path / 'home' / 'logs' / launch.OUTPUT
+    out.parent.mkdir(parents=True)
+    out.write_text('the game before\n', encoding='utf-8')
+    calls = []
+
+    def go():
+        launch.start(str(world['emu']), str(world['game']), running=lambda: False,
+                     popen=lambda cmd, **kw: calls.append(kw) or 'proc')
+        return calls[-1]
+
+    before = os.stat(out).st_ino
+    kw = go()
+    assert kw['stdout'] is subprocess.DEVNULL and kw['stderr'].closed and kw['start_new_session'] is True
+    assert os.path.normcase(kw['stderr'].name) == os.path.normcase(str(out)) and out.read_bytes() == b''
+    assert os.stat(out).st_ino != before and not os.path.exists(str(out) + '.new')     # a new file, not the old emptied
+    assert launch.read_output() == ''
+    out.write_bytes(b'MESA: error: x\n' + b'y' * (2 * launch.OUTPUT_READ) + b'\nlast line\n')
+    text = launch.read_output()
+    assert text.startswith('MESA: error: x') and text.endswith('last line\n') and 'bytes left out' in text
+    assert len(text) < 2 * launch.OUTPUT_READ + 100
+    monkeypatch.setattr(launch, '_terminal', lambda: True)
+    assert go()['stdout'] is None                       # a tester in a terminal still sees the log
+    monkeypatch.setattr(launch, 'output_path', lambda: (_ for _ in ()).throw(OSError('read-only')))
+    assert 'stderr' not in go() and launch.read_output() == ''
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    assert 'stderr' not in go() and 'stdout' not in calls[-1]
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows cannot put a new file over one that is open')
+def test_a_game_still_writing_keeps_its_own_output_file(world, monkeypatch, tmp_path):  # noqa: F811
+    """L6 review: a game the running-check missed writes on into its own file, never into the next game's."""
+    monkeypatch.setattr(launch.paths, 'app_home', lambda: str(tmp_path / 'home'))
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    monkeypatch.setattr(launch, '_terminal', lambda: False)
+    start = lambda: launch.start(str(world['emu']), str(world['game']), running=lambda: False,  # noqa: E731
+                                 popen=lambda cmd, **kw: 'proc')
+    start()
+    with open(launch.output_path(), 'ab') as old:
+        start()
+        old.write(b'the old game goes on\n')
+    assert launch.read_output() == ''

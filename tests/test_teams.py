@@ -238,6 +238,36 @@ def test_a_served_default_has_seattles_centre_ice_only_with_its_picture(game_db,
     assert patch.seattle_ice(raw, schema, True) is raw and patch.seattle_ice(own, schema, False) is own
 
 
+@pytest.mark.game
+def test_the_served_ring_is_read_from_the_default_the_patch_serves(game_db, monkeypatch):
+    """1.01, P2: patch.served_ring tells a save which Seattle rows to write (install.run's seattle_ice)."""
+    from overtime_roster.app import patch
+    raw, schema = game_db
+    own = patch.seattle_ice(raw, schema, True)
+    for served, want in ((own, True), (raw, False), (None, None)):
+        monkeypatch.setattr(patch.overlay, 'served_database', lambda game_dir, served=served: served)
+        assert patch.served_ring('game', schema) is want
+
+
+@pytest.mark.game
+def test_the_served_kit_is_read_from_the_default_the_patch_serves(game_db, monkeypatch):
+    """1.01 (owner's test 12-03): patch.served_seattle gives a save Seattle's centre ice and kit as the served default
+    has them; a default on the blank kit gives None (a save never goes back to it)."""
+    from overtime_core import tdb
+    from overtime_roster.app import patch
+    raw, schema = game_db
+    db = tdb.Database.parse(raw, schema)
+    T.seattle_kit(db, schema)
+    kit = db.to_bytes()
+    both = patch.seattle_ice(kit, schema, True)
+    for served, want in ((both, (True, T.SEATTLE_KIT_ART)), (kit, (False, T.SEATTLE_KIT_ART)), (raw, (False, None)),
+                         (None, (None, None))):
+        monkeypatch.setattr(patch.overlay, 'served_database', lambda game_dir, served=served: served)
+        assert patch.served_seattle('game', schema) == want
+        assert patch.served_seattle('game', lambda: schema) == want
+        assert patch.served_ring('game', schema) is want[0]
+
+
 def test_the_ring_is_served_with_the_looks_pack_that_holds_it(tmp_path, monkeypatch):
     """patch.ring_served: Seattle's centre ice file in a pack the art layer serves; not with the art switched off, an
     older looks.zip or no pack."""

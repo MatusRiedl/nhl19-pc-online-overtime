@@ -10,6 +10,8 @@ and a full roster editor. A free community project, brought to you by [Puck Peak
   NHL 19 in shadPS4, and about 10 GB of free memory while playing.
 - Your own NHL 19: **CUSA11126 with update 1.60**, as a game folder or as the game PKG plus the 1.60 update PKG.
   The app refuses other versions.
+- About 20 GB of free disk space for the first Patch with every jersey pack on (about 15 GB of team art beside the
+  game, about 5 GB in the app's own folder; an estimate). Less with packs switched off; Patch checks first.
 - Nothing else: the app downloads the emulator it plays on. A shadPS4 you already have works too.
 
 ## Set up (once)
@@ -49,8 +51,13 @@ Setup tab and says what is missing.
 - **Offline**: Seattle and Utah are in Play Now, Be a Pro and the 32 Team Expansion Draft Franchise.
 - **Online**: on the **Multiplayer** tab, sign in or sign up for ShadNet (free, once). Then in the game press PLAY in
   World of CHEL, Online Versus, Shootout or Threes. The game downloads the current online roster when yours is older.
-- **Lobbies**: on the Multiplayer tab, one player creates a lobby and shares the code, the other joins with it. The
-  host picks Versus, Shootout or Threes and the rules, both press **Ready**, and the app starts the game.
+- **Lobbies**: on the Multiplayer tab, one player presses **Create lobby** (or **Create CHEL lobby**). There is no
+  code to share: the lobby shows under **Public lobbies** in every player's app, and the others press **Join** on it
+  (**Refresh** if it is not there yet). The host picks the mode and the rules, everyone presses **Ready**, and the app
+  starts the game.
+- **Keyboard**: the emulator's keys are W A S D (left stick), I J K L (right stick), N Cross, B Circle, V Square,
+  C Triangle, Q L1, **E L2**, U R1, O R2, Enter Options and Space the touchpad. Change them in **Setup → Boost
+  performance → Keyboard**; in the game, F8 reloads them.
 
 ## Edit your roster
 

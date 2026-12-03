@@ -154,47 +154,33 @@ function checkRows(s, go) {
     : html`<${Tag} tone=${c.tone}>${c.tone === 'good' ? (c.key === 'server' ? 'reachable' : 'ok') : 'check'}<//>` }));
 }
 
-function Option({ on, title, sub, onChange }) {
+function Option({ on, title, sub, onChange, disabled }) {
   return html`<div class="mp-opt">
-    <${Toggle} on=${on} label=${title} onChange=${onChange}/>
+    <${Toggle} on=${on} disabled=${disabled} label=${title} onChange=${onChange}/>
     <div class="mp-opt-text"><div class="mp-opt-t">${title}</div><div class="mp-opt-d">${sub}</div></div>
   </div>`;
 }
 
-// the one-time question after the update: crash and early-end reports, yes or no (remembered either way)
-function AskReports() {
-  return html`<div class="mp-notice"><b>Send a report when NHL 19 crashes or a match ends early?</b>
-    <div class="mp-row"><${Button} small kind="primary" onClick=${() => call('mp_set_reports', true)}>Yes<//>
-      <${Button} small onClick=${() => call('mp_set_reports', false)}>No<//></div></div>`;
-}
-
-// the opt-in reports (crashreport.py): the automatic switch, and a report sent now after a confirmation. Rows of the
-// Advanced grid (OnlineLines), laid out like the CPU line: label | what the button does | button, the switch under it.
+// the reports (crashreport.py): the automatic switch, and the Logs window (logs.js, the same one the support strip's
+// Logs button opens) to send logs by hand. Rows of the Advanced grid (OnlineLines), laid out like the CPU line:
+// label | what the button does | button, the switch under it. 1.01: on unless the player turns them off (owner 2026-12-03).
 function Reports({ r }) {
-  const [ask, setAsk] = useState(false);
-  const busy = !!r.busy;
   return html`
     <span class="field-label">Reports</span>
-    <span class="su-fw"><span class="su-fwt">The game's log, now</span></span>
-    <${Button} small disabled=${busy} onClick=${() => setAsk(true)}>${busy ? 'Sending...' : 'Send a report'}<//>
+    <span class="su-fw"><span class="su-fwt">Every log, in one place</span></span>
+    <${Button} small onClick=${() => call('logs_open')}>Logs<//>
     <${Option} on=${r.on} title="Send reports by itself"
-      sub="After a crash, or a match that ended early, send the game's log to the Overtime server. Off unless you turn it on."
+      sub="After a crash, or a match that ended early, send the game's log to the Overtime server. On unless you turn it off."
       onChange=${(v) => call('mp_set_reports', v)}/>
     ${r.note && html`<span class="mp-note su-row-note">${r.note}</span>`}
-    ${r.error && html`<span class="mp-note bad su-row-note" role="alert">${r.error}</span>`}
-    ${ask && html`<${Modal} title="Send a report now?" onClose=${() => setAsk(false)}
-      buttons=${html`<${Button} kind="ghost" onClick=${() => setAsk(false)}>Cancel<//>
-        <${Button} kind="primary" onClick=${() => { setAsk(false); call('mp_send_report'); }}>Send<//>`}>
-      <p class="mp-note">It sends the game's log (scrubbed, see What the Overtime server keeps below), this PC's app and
-        emulator versions and CPU, and your ShadNet account number. Only the log and the details above go; nothing else.</p>
-    <//>`}`;
+    ${r.error && html`<span class="mp-note bad su-row-note" role="alert">${r.error}</span>`}`;
 }
 
 function Advanced({ setup, reports }) {
   const [open, setOpen] = useState(false);
   return html`<div class=${cls('mp-adv', open && 'open')}>
     <button type="button" class="mp-adv-head" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-      <span class="mp-adv-main"><span class="mp-lbl caps">Advanced</span><span class="mp-adv-d">Server address, CPU check, reports, firewall (optional), what the server keeps</span></span>
+      <span class="mp-adv-main"><span class="mp-lbl caps">Advanced</span><span class="mp-adv-d">Server address, CPU check, reports, ${setup.online && setup.online.firewall ? 'firewall (optional), ' : ''}what the server keeps</span></span>
       <${Chevron}/>
     </button>
     ${open && html`<div class="mp-adv-body"><${OnlineLines} s=${setup}><${Reports} r=${reports}/><//><${Privacy}/></div>`}
@@ -210,20 +196,23 @@ function You({ s, setup, go }) {
     <div class="mp-body mp-fill">
       ${!s.you.shadnet?.npid && !s.you.ext && html`<${Name} you=${s.you}/>`}
       <${Identity} you=${s.you}/>
-      ${s.reports && !s.reports.asked && html`<${AskReports}/>`}
       ${fix > 0 && html`<div class="mp-notice bad"><b>${fix} ${fix === 1 ? 'thing' : 'things'} to fix</b>
         <span>before a lobby can start the game.</span></div>`}
+      ${s.lag && html`<div class="mp-note warn">${lagNote(s.lag)}</div>`}
       <div class="mp-checks">${rows.map((c) => html`<${Check} key=${c.key} c=${c} action=${c.action}/>`)}</div>
       ${s.error && html`<div class="mp-note bad" role="alert">${s.error}</div>`}
       ${s.error && !lobbyOpen && html`<div class="mp-row"><${Button} small onClick=${() => call('mp_refresh')}>Check again<//></div>`}
       <div class="mp-hl"></div>
       <div class="mp-lbl caps">When the game starts</div>
-      <${Option} on=${s.you.press} title="App skips the title screen" sub="Presses ✕ for you, twice."
+      <${Option} on=${s.you.press && s.you.presses !== false} disabled=${s.you.presses === false}
+        title="App skips the title screen"
+        sub=${s.you.presses === false ? 'Windows only: press ✕ on the title screen yourself.' : 'Presses ✕ for you, twice.'}
         onChange=${(v) => call('mp_set_press', v)}/>
-      ${hud && html`<${Option} on=${hud.on} title="Chat and results in game"
+      ${hud && html`<${Option} on=${hud.on && hud.available} disabled=${!hud.available} title="Chat and results in game"
         sub=${hud.available ? 'Toasts and the result card, only over the game window.' : 'Windows only.'}
         onChange=${(v) => call('mp_set_hud', v)}/>`}
-      ${hud && hud.link !== undefined && html`<${Option} on=${hud.link} title="Connection in the corner"
+      ${hud && hud.link !== undefined && html`<${Option} on=${hud.link && hud.available} disabled=${!hud.available}
+        title="Connection in the corner"
         sub=${hud.available ? 'Ping and packet loss, top right of the game window, while a match runs.' : 'Windows only.'}
         onChange=${(v) => call('mp_set_link', v)}/>`}
       <div class="mp-spacer"></div>
@@ -472,6 +461,27 @@ function Chat({ chat, hud }) {
   </div>`;
 }
 
+// 1.01 O2: the last match's worst ping at 200 ms or more (NHL 19's NETWORK_STATISTIC_YELLOW_PING_TIMES; the server's
+// copy of the game's link reports, so it shows on Linux too, where the corner readout cannot). A VPN is the cause a
+// player can change.
+export function lagNote(lag) {
+  return `Your last match ran at up to ${lag.ping} ms ping, which is high for NHL 19. A VPN on either PC adds lag: `
+    + 'turn it off for online games.';
+}
+
+// 1.01 O1: the pair searched on different rosters (the lobby's waiting "criteria differ (ROSTERCRC)"). The game gets the
+// match's roster when Online Versus opens and PLAY finds its CRC out of date (docs/notes/lobby.md "Host roster"), so the
+// cure is to open the mode again, not the Roster tab's Update. Whose roster: the server's online one, or the host's own
+// (sent at Ready).
+export function rosterDiffer(l) {
+  const mode = l.roster_mode && l.roster_mode.mode;
+  const host = l.host ? 'your roster' : `${l.host_name || 'the host'}'s roster`;
+  const whose = mode === 'host' ? `${host} (sent at Ready)`
+    : mode === 'server' ? "the Overtime server's online roster" : "the match's roster";
+  return `You and ${l.partner || 'your friend'} searched on different rosters. On both PCs, back out of Online Versus to `
+    + `the main menu, open it again and press PLAY: the game then downloads ${whose}.`;
+}
+
 function Lobby({ s }) {
   const l = s.lobby;
   const launching = l.state === 'launching' || l.state === 'matched';
@@ -490,8 +500,7 @@ function Lobby({ s }) {
         ${l.players.map((p) => html`<${Player} key=${p.name + p.you} p=${p} launching=${launching}/>`)}
         ${l.players.length < 2 && html`<div class="mp-player empty">Waiting for a friend</div>`}
       </div>`}
-      ${differ && html`<div class="mp-note warn">You and ${l.partner || 'your friend'} are not on the same roster: press Update
-        on both PCs, then launch again.</div>`}
+      ${differ && html`<div class="mp-note warn">${rosterDiffer(l)}</div>`}
       ${!launching && html`<div class="mp-row">
         ${l.state === 'open' && !chel && html`<${Button} kind="gold" big disabled>Waiting for a friend<//>`}
         ${canReady && !l.me_ready && html`<${Button} kind="gold" big disabled=${!!s.busy}
@@ -933,12 +942,19 @@ function Privacy() {
         with "Show me on the web board" off it shows you as "Hidden player" (your place and rating stay, so the others'
         numbers still add up).</li>
       <li>Lobby chat lasts only as long as the lobby and is never written down.</li>
-      <li>Reports, only when you turn them on (or send one by hand): the game's log (the first 3,000 lines and the last
-        20,000, with your folder path, user and computer names, Online ID, IP and e-mail addresses taken out), the app and emulator
-        versions, the emulator's file hash, your CPU and its maker, the Cross-CPU check, the game's online version, your
-        ShadNet account number and the match id. Never a password. Kept for 30 days.</li>
+      <li>While NHL 19 runs, the app asks the server for your connection figures (the ping and loss the game reports in an
+        online match) every few seconds, with your ShadNet account number. The server holds those figures in memory only
+        and forgets them about 10 minutes after the game stops reporting.</li>
+      <li>Reports, after NHL 19 crashes or a match ends early, unless you turn them off (Reports, above), and the logs you
+        send from the Logs window: the game's log (the first 3,000 lines and the last 20,000, with your folder path, user and
+        computer names, Online ID, IP and e-mail addresses taken out), the app and emulator versions, the emulator's file
+        hash, your CPU and its maker, the Cross-CPU check, the game's online version, your ShadNet account number, the
+        match id and how the game was started, on Linux and macOS what the emulator printed (scrubbed the same way), and
+        from the Logs window only the files you tick (scrubbed the same way). On Linux and macOS also once after the first
+        game on a new emulator build: the log's first and last 1,500 lines and what the emulator printed, scrubbed.
+        Never a password. Kept for 30 days at most.</li>
       <li>A CPU check result, only when you send it: what your CPU's two estimate instructions return, its name and maker,
-        and the app and emulator details a report holds (no game log, no account number). Kept for 30 days.</li>
+        and the app and emulator details a report holds (no game log, no account number). Kept for 30 days at most.</li>
     </ul>
   </details>`;
 }

@@ -23,11 +23,17 @@ function Mark({ tone }) {
 }
 
 
+// 1.01 L7: the program and folder names in the help text by the system the app runs on (the setup slice's os and
+// data_label; Setup sets them each time it draws)
+const where = { os: 'windows', data: '%APPDATA%\\shadPS4' };
+const emuNames = () => (where.os === 'windows' ? 'shadPS4QtLauncher.exe or shadPS4.exe'
+  : where.os === 'linux' ? 'shadps4 or its .AppImage' : 'the shadps4 program');
+
 // --- 1 Where is NHL 19? ---------------------------------------------------------------------------------------------------
-const WHERE_INFO = [
+const whereInfo = () => [
   { head: 'What to pick', items: ['Press Find game and pick NHL 19\'s eboot.bin, or its PKG files to install the game.',
     'Nothing else to install: Overtime gets the renderer chosen under Boost performance by itself.',
-    'Using your own renderer (shadPS4)? Folders, Renderer, Change... picks shadPS4QtLauncher.exe or shadPS4.exe.',
+    `Using your own renderer (shadPS4)? Folders, Renderer, Change... picks ${emuNames()}.`,
     'The program finds and handles the rest by itself: the renderer and your roster saves.'] },
   { head: 'Installing from PKG', items: ['Pick the game PKG. With the update 1.60 PKG in the same folder, it installs right after the game by itself.',
     'No update 1.60 PKG there? Press Find game again and pick it once the game is in.',
@@ -44,28 +50,40 @@ const WHERE_INFO = [
     'Hold the mouse on a check to read all of it.'] },
 ];
 
+// 1.01 L7: Linux and macOS have Overtime Native v2 only (boost.py), so there the Info leaves out v3, its Picture
+// options and Kravickas; the v3 source line stays (GPL-2.0), Kravickas's points at a button not shown there
+function boostInfo(ids) {
+  const has = (id) => ids.includes(id);
+  return BOOST_INFO.filter((sec) => has('native3') || !sec.head.startsWith('Picture'))
+    .map((sec) => ({ ...sec, items: sec.items.filter((t) => (has('kravickas') || !t.startsWith('Kravickas'))
+      && (has('native3') || sec.head.startsWith('Source code') || !t.startsWith('Overtime Native v3'))) }));
+}
+
 // Find game: Windows' picker for the launcher, the emulator or the game; in a browser (no window to show it in)
 // Python answers {type: true} and the path is typed
 async function findGame(path) {
   const reply = await call('setup_pick_emulator', false);
   if (!reply || !reply.type) return;
-  const typed = window.prompt('The full path of NHL 19\'s eboot.bin or PKG, shadPS4QtLauncher.exe or shadPS4.exe:', path || '');
+  const typed = window.prompt(`The full path of NHL 19's eboot.bin or PKG, ${emuNames()}:`, path || '');
   if (typed && typed.trim()) call('setup_set_emulator', typed.trim());
 }
 
 // Folders: each one found or set by hand (Change...), Auto finds it again. In a browser Python answers {type: true}
 // and the path is typed
-const FOLDER_ASK = {
-  game: "The full path of NHL 19's folder (the one holding eboot.bin):",
-  data: "The full path of shadPS4's data folder (\"user\" beside shadPS4.exe, or %APPDATA%\\shadPS4):",
-  saves: 'The full path of the saves folder (...\\home\\1000\\savedata\\CUSA11126):',
-  cache: 'The full path of a folder for the downloads and cache (its files move there):',
-};
+function folderAsk(key) {
+  const sep = where.os === 'windows' ? '\\' : '/';
+  return {
+    game: "The full path of NHL 19's folder (the one holding eboot.bin):",
+    data: `The full path of shadPS4's data folder ("user" beside ${where.os === 'windows' ? 'shadPS4.exe' : 'shadps4'}, or ${where.data}):`,
+    saves: `The full path of the saves folder (...${['', 'home', '1000', 'savedata', 'CUSA11126'].join(sep)}):`,
+    cache: 'The full path of a folder for the downloads and cache (its files move there):',
+  }[key];
+}
 async function changeFolder(f) {
   if (f.key === 'emulator') return findGame(f.path);
   const reply = await call('setup_folder_pick', f.key);
   if (!reply || !reply.type) return;
-  const typed = window.prompt(FOLDER_ASK[f.key], f.path || '');
+  const typed = window.prompt(folderAsk(f.key), f.path || '');
   if (typed && typed.trim()) call('setup_folder_set', f.key, typed.trim());
 }
 
@@ -94,7 +112,7 @@ function Folders({ folders, checks, checking, busy }) {
       <${Tag} tone=${f.custom ? 'info' : (f.ok ? '' : 'bad')}
         title=${f.custom ? 'You set this one. Checks never change it.' : 'Found by the program'}>${f.custom ? 'yours' : (f.ok ? 'found' : 'not found')}<//>
       <${Button} small disabled=${busy} onClick=${() => changeFolder(f)}
-        title=${f.key === 'emulator' ? 'Pick shadPS4QtLauncher.exe or shadPS4.exe'
+        title=${f.key === 'emulator' ? `Pick ${emuNames()}`
           : (f.key === 'cache' ? 'Pick a folder: the downloads and cache move there' : 'Pick this folder yourself')}>Change...<//>
       ${f.custom ? html`<${Button} small disabled=${busy} onClick=${() => call('setup_folder_auto', f.key)}
         title=${f.key === 'cache' ? 'Move them back to the program\'s own folder' : 'Let the program find it again'}>Auto<//>`
@@ -107,7 +125,7 @@ function WhereCard({ s }) {
   const st = s.state;
   const busy = s.busy;
   return html`<${Card} n="1" title="Where is NHL 19?" className="su-where"
-      aside=${html`<${Info} title="Where is NHL 19?" sections=${WHERE_INFO}/>`}>
+      aside=${html`<${Info} title="Where is NHL 19?" sections=${whereInfo()}/>`}>
     <div class="card-body">
       <div class="row su-pathrow">
         <div class="su-paths">
@@ -249,7 +267,7 @@ function BoostCard({ s }) {
     native2: 'Overtime Native v2 with six speed changes (no Picture options)', kravickas: "Kravickas's NHL 19 build" };
   const builds = (b.builds || []).map((x) => ({ value: x.id, label: x.label, title: BUILD_TITLES[x.id] || x.label }));
   return html`<${Card} title="Boost performance" className="su-boost"
-      aside=${html`<${Info} title="Boost performance" sections=${BOOST_INFO}/>`}>
+      aside=${html`<${Info} title="Boost performance" sections=${boostInfo((b.builds || []).map((x) => x.id))}/>`}>
     <div class="card-body">
       ${b.tone !== 'good' && html`<div class=${cls('su-state', b.tone)}>
         <span class="su-st">${b.text}</span>
@@ -330,11 +348,11 @@ export function OnlineLines({ s, className, children }) {
       <span class=${cls('su-hint', o.error && 'bad')}>${o.error || 'Leave it as it is unless your league runs its own server.'}</span>
       ${o.cpu && html`<${CpuLine} c=${o.cpu}/>`}
       ${children}
-      <span class="field-label">Firewall</span>
+      ${fw && html`<span class="field-label">Firewall</span>
       <span class=${cls('su-fw', fw.tone, !fw.can_fix && 'wide')}><${Mark} tone=${fw.tone}/><span class="su-fwt">${fw.text}</span></span>
       ${fw.can_fix && html`<${Button} small disabled=${s.busy} title="Windows asks you to allow it (optional)"
         onClick=${() => call('setup_firewall')}>Allow...<//>`}
-      ${fw.hint && html`<span class="su-hint">${fw.hint}</span>`}
+      ${fw.hint && html`<span class="su-hint">${fw.hint}</span>`}`}
     </div>`;
 }
 
@@ -482,6 +500,8 @@ function RosterCard({ s }) {
 export default function Setup() {
   const s = useSlice('setup');
   if (!s) return null;
+  where.os = s.os || 'windows';
+  where.data = s.data_label || where.data;
   return html`<div class=${cls('columns', 'su', s.first && 'su-first')}>
     <div class="col">
       <${WhereCard} s=${s}/>

@@ -11,11 +11,13 @@ patch is served from the overlay folder beside it (overtime_core.overlay).
 import concurrent.futures
 import contextlib
 import os
+import shutil
 import threading
 import time
 
 from overtime_core import (eb, gamefiles, kitcompose, nhlcom, overlay, rosterupdate, tdb, teams as T, textpack,
                            xmlpatch)
+from overtime_core.art import SPARE as ART_SPARE
 
 from .. import VERSION
 from . import (crosscpu, gamesetup, jobs, launch, matchsetup, onlinetag, packdownload, patch, patchmeter, paths,
@@ -159,6 +161,10 @@ def game_text(game_dir, log=None):
         log(f"Text files: {', '.join(dbs) or 'none'}; metas: {', '.join(metas) or 'none'}. "
             f"The patch edits {lang or 'none'} (read with the {meta} meta).")
     return lang
+
+
+MONEY_SKIPPED = ("The salary cap stays the game's own: its money table is not the one Overtime knows (another mod's?). "
+                 'The rest of the league patch went in.')
 
 
 def left_out_text(lang, left):
@@ -798,8 +804,11 @@ def one_click(setup, then=None):
         meter.begin('install')
         manifest = gamesetup.install(emu, xml)
         meter.begin('look')     # the look at the game after the work (run_job); the meter ends with said()
+        served = (applied or {}).get('layers')
+        league = (served.get('league') or {}) if isinstance(served, dict) else {}
         return {'layers': list((applied or {}).get('layers') or []), 'targets': manifest['targets'],
-                'teams32': teams32, 'lang': lang, 'left_out': left_out, 'clubs': clubs}
+                'teams32': teams32, 'lang': lang, 'left_out': left_out, 'clubs': clubs,
+                'money_skipped': league.get('money_skipped') or ''}
 
     def said(out):
         try:
@@ -815,6 +824,10 @@ def one_click(setup, then=None):
         if out['left_out']:
             ctl.host.log(f"Text file {out['lang'] or 'none'}: left out {', '.join(out['left_out'])}")
             text += ' ' + left_out_text(out['lang'], out['left_out'])
+        if out.get('money_skipped'):
+            ctl.host.log(f"League patch: the money table in {out['money_skipped']} is not the game's own or Overtime's: "
+                         'kept as it is (1.01, P1)')
+            text += ' ' + MONEY_SKIPPED
         words = clubart_text(out.get('clubs'), log=ctl.host.log)
         if words:
             text += ' ' + words
@@ -894,7 +907,53 @@ def scan_patch(meter, last, on, game_dir, cache, log):
         size = patch.art_layer_bytes(on, cache, game_dir, jobs, index[1] if index else None)
         meter.resize('write', size)
         meter.resize('verify', size)
+        check_space(game_dir, cache, jobs, size)
     return index, jobs
+
+
+# 1.01 P7: the room a Patch with the art on needs, checked before the jerseys are made (they take most of a first Patch's
+# time, and art.check_size only looked once they were made). Never stricter than that later check:
+KIT_STORED = 0.25   # the cache keeps a made jersey family at about 0.4 of its textures' bytes (4.3 GB for 10.5 GB with
+                    # every pack, this PC 11-28); counted at 0.25, and a family made again is credited its old file
+ART_COUNTED = 0.95  # the team art as scan_patch estimates it (art_layer_bytes); art.check_size counts it exactly later
+
+
+def _free(path):
+    """(free bytes, drive id, drive name) of the drive of `path` (its nearest folder that exists), None when that does not
+    read: the check is then left to the steps themselves."""
+    where = os.path.abspath(path)
+    while not os.path.isdir(where) and os.path.dirname(where) != where:
+        where = os.path.dirname(where)
+    try:
+        return shutil.disk_usage(where).free, os.stat(where).st_dev, os.path.splitdrive(where)[0] or where
+    except OSError:
+        return None
+
+
+def _size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def check_space(game_dir, cache, jobs, art_bytes):
+    """Refused when the game's drive lacks room for the team art plus art.SPARE, or the app cache's drive for the jerseys
+    still to make (`jobs`, kit_jobs) plus art.SPARE; one drive holding both needs room for both."""
+    needs = {}
+    for where, need, what in ((game_dir, art_bytes * ART_COUNTED, 'the team art beside NHL 19'),
+                              (cache, sum(j.bytes * KIT_STORED - _size(j.out) for j in jobs if j.work),
+                               "the jerseys in the app's cache")):
+        drive = _free(where) if where and need > 0 else None
+        if drive is not None:
+            entry = needs.setdefault(drive[1], [drive[0], 0.0, [], drive[2]])
+            entry[1] += need
+            entry[2].append(what)
+    for free, need, what, name in needs.values():
+        if free < need + ART_SPARE:
+            raise Refused(f'Not enough free space on {name} for this Patch: about {(need + ART_SPARE) / 2**30:.1f} GB '
+                          f'needed ({" and ".join(what)}), {free / 2**30:.1f} GB free. Free some space, or switch off '
+                          'some of the jersey packs, then press Patch again.')
 
 
 def apply_meter(meter):
@@ -1188,7 +1247,8 @@ def chips(st, teams32):
     if now['league']:
         league = ly.get('league') or {}
         cap, floor = league.get('cap'), league.get('floor')
-        add('league', f'Cap ${cap / 1e6:.1f}M, floor ${floor / 1e6:.1f}M' if cap and floor else 'Salary cap')
+        add('league', f'Cap ${cap / 1e6:.1f}M, floor ${floor / 1e6:.1f}M' if cap and floor else
+            "2026-27 alignment, the game's own cap" if league.get('money_skipped') else 'Salary cap')
     if now['text']:
         n = (ly.get('text') or {}).get('strings')
         add('text', f'{n} texts' if n else 'Overtime server texts')

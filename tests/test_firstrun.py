@@ -50,12 +50,18 @@ def test_the_first_game_sends_one_report_the_server_takes(home):
     assert firstrun.run('/x/shadps4.AppImage', '/games/nhl19', LOG, 'https://srv', system='linux', send=None) is None
 
 
-def test_only_the_first_lines_of_the_log_go(home):
+def test_the_first_and_the_last_lines_of_the_log_go_with_the_emulators_output(home):
+    """1.01, plan L6: the log's end too (where a start that stopped stopped), and what shadPS4 printed."""
     got = []
-    long = '\n'.join(f'line {n}' for n in range(firstrun.HEAD + 500))
-    firstrun.run('/x/shadps4', '/g', long, 'https://srv', system='darwin', send=sender(got), rows=[])
-    lines = json.loads(gzip.decompress(got[0][1]))['log'].splitlines()
-    assert len(lines) == firstrun.HEAD and lines[-1] == f'line {firstrun.HEAD - 1}'
+    total = firstrun.HEAD + firstrun.TAIL + 500
+    long = '\n'.join(f'line {n}' for n in range(total))
+    firstrun.run('/x/shadps4', '/g', long, 'https://srv', system='darwin', send=sender(got), rows=[],
+                 files={'emulator-output.txt': 'MESA: error: no Vulkan device'})
+    doc = json.loads(gzip.decompress(got[0][1]))
+    lines = doc['log'].splitlines()
+    assert len(lines) == firstrun.HEAD + 1 + firstrun.TAIL and lines[firstrun.HEAD - 1] == f'line {firstrun.HEAD - 1}'
+    assert '500 lines left out' in lines[firstrun.HEAD] and lines[-1] == f'line {total - 1}'
+    assert 'no Vulkan device' in doc['files']['emulator-output.txt']
 
 
 def test_no_log_is_no_first_game(home):

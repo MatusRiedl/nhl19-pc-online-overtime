@@ -986,3 +986,29 @@ def test_4k_5k_and_8k_set_their_additional_dmem_and_1080p_puts_the_players_own_b
     assert dmem() == 20000                                  # more than it needs: kept
     gamesetup.remove(running=lambda: False)
     assert dmem() == 20000
+
+
+PAD_LOG = (b'[Input] <Info> (shadPS4:Main) controller.cpp:276 TryOpenSDLControllers: 2 controllers are currently '
+           b'connected\n'
+           b'[Input] <Info> (shadPS4:Main) controller.cpp:323 TryOpenSDLControllers: Gamepad registered for slot 0! '
+           b'Handle: 5\n'
+           b'[Lib.Pad] <Info> (RealTimeThread) pad.cpp:346 scePadOpen: called user_id = 1001, type = 0, index = 0, '
+           b'player index = 2, out handle = 1\n')
+
+
+def test_the_last_run_says_which_user_the_pad_played_as(world):
+    """1.01 plan F3 (report 3b, 2026-11-29): the player's pad took slot 2, so NHL 19 played as user 1001 and the
+    ShadNet sign-in and saves (user 1000) looked gone."""
+    log = world['user'] / 'log'
+    log.mkdir()
+    (log / 'shad_log.txt').write_bytes(PAD_LOG)
+    out = gamesetup.shadnet_log(str(world['user']))
+    assert (out['pads'], out['pad_user']) == (2, 1001)
+    text = gamesetup.pad_warning(out, 1000)
+    assert text.startswith('NHL 19 played as user 1001, not as your user 1000') and 'saw 2 pads' in text
+    assert 'did not get the first place' in gamesetup.pad_warning({**out, 'pads': 1}, 1000)
+    assert gamesetup.pad_warning(out, 1001) == '' and gamesetup.pad_warning(None, 1000) == ''
+    assert gamesetup.pad_warning({**out, 'pad_user': None}, 1000) == '' and gamesetup.pad_warning(out, None) == ''
+    (log / 'shad_log.txt').write_bytes(b'[Core] start\n')
+    out = gamesetup.shadnet_log(str(world['user']))
+    assert (out['pads'], out['pad_user']) == (None, None)

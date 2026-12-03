@@ -38,6 +38,7 @@ class RostersCtl(Part):
     def __init__(self, ctl):
         super().__init__(ctl)
         self.open_id = None     # the open roster: a source id (sources.GAME_ID, 'save:<folder>') or DEFAULT
+        self.file_print = None  # the open save's savegame.fingerprint when it was read (or saved by the app); None: a start
         self._made = {}         # param.sfo path -> (mtime, (chip, note)): who made a save
         self._fits = {}         # save folder -> (sources.listing_key, True | False | None): it has an active Seattle
         self._fitting = False   # a job reads the saves not read yet
@@ -132,7 +133,8 @@ class RostersCtl(Part):
         src = next((s for s in c.sources if s.id == ident and s.usable), None)
         if src is None:
             return
-        self._open_job(ident, src.name, lambda: sources.load(src, c.game), log=f'{src.name} ({src.path})')
+        self._open_job(ident, src.name, lambda: sources.load(src, c.game), log=f'{src.name} ({src.path})',
+                       print_of=(lambda: savegame.fingerprint(src.path)) if src.kind == 'save' else None)
 
     def load_default(self, said=None):
         """Open the Overtime default (a job): the one rebuilt after an Update when there is one, else the verified
@@ -153,8 +155,9 @@ class RostersCtl(Part):
             return tdb.Database.parse(data, c.game.schema()), STARTS[1][1]
         self._open_job(DEFAULT, STARTS[1][1], load, said=said)
 
-    def _open_job(self, ident, name, load, said=None, log=None):
-        """Open a roster for every tab (a job): load() -> (tdb.Database, label)."""
+    def _open_job(self, ident, name, load, said=None, log=None, print_of=None):
+        """Open a roster for every tab (a job): load() -> (tdb.Database, label). print_of() -> the save's fingerprint,
+        taken before it is read (a game save in between then shows as a change: the safe side)."""
         c = self.ctl
         with c.lock:
             if c.busy:
@@ -167,12 +170,16 @@ class RostersCtl(Part):
         c.host.log(f'Opening {log or name}')
 
         def work():
+            fp = print_of() if print_of else None
+            if print_of and not fp:     # no print, no check before a save over it (1.01 round D): it does not open
+                raise OSError(f'{name} could not be read just now (NHL 19 or another program may be using it). '
+                              'Open it again in a moment.')
             db, label = load()
-            return RosterSession(db, label), label
+            return RosterSession(db, label), label, fp
 
         def done(result):
             with c.lock:
-                c.session, label = result
+                c.session, label, self.file_print = result
                 c.busy = None
                 c.team = c.player = None
                 c.query = ''
@@ -226,6 +233,25 @@ class RostersCtl(Part):
         folder = src.info.get('folder') if src else self.open_id.split(':', 1)[-1]
         return {'id': folder, 'name': src.name if src else c.session.source_name,
                 'kind': 'online' if folder.startswith('RosterOnline') else 'save'}
+
+    def game_changed(self, folder):
+        """True when the save `folder` (the open roster's) is not the file Overtime read or last wrote: NHL 19 saved
+        it since (moves or edits made in the game). A save over it would replace them (1.01, F1; a 1.00.0 report).
+        False for a start, or when the folder cannot be read now: a locked file stops the save's backup step ("Not saved");
+        a save missing INDEX or DATA is backed up as it is, then written whole."""
+        c = self.ctl
+        was = self.file_print
+        open_folder = (self.open_roster() or {}).get('id')
+        if not was or not folder or folder != open_folder:
+            return False
+        now = savegame.fingerprint(os.path.join(c.save_dir, folder))
+        return bool(now) and now != was
+
+    def saved_as(self, folder):
+        """The app just wrote the save `folder`: when it is the open roster, its new file is the one to compare with."""
+        c = self.ctl
+        if folder and folder == (self.open_roster() or {}).get('id'):
+            self.file_print = savegame.fingerprint(os.path.join(c.save_dir, folder)) or None
 
     @staticmethod
     def saved_on(src):

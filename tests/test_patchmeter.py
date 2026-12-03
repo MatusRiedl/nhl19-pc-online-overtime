@@ -153,18 +153,66 @@ def test_the_bytes_patched_count_as_the_writing_steps_go():
     m.plan('copy', 'b', 2 << 20, writes=True)               # bytes
     m.begin('check')
     m.tick('check', 100)
-    assert m.written() == 0 and said[-1] == 'Patched 0 MB'
+    assert m.written() == 0 and said[-1] == 'Patched 0.00 of 3.0 GB'      # 1.01 P7: with what it plans in all
     m.begin('kits:nhl')
     clock.t += 1
     m.share_of('kits:nhl', 0.5)
-    assert m.written() == 1.5 * 2**30 and said[-1] == 'Patched 1.50 GB'
+    assert m.written() == 1.5 * 2**30 and said[-1] == 'Patched 1.50 of 3.0 GB'
     m.share_of('kits:nhl', 1.0)
     m.begin('copy')
     clock.t += 1
     m.tick('copy', 1 << 20)
-    assert said[-1] == 'Patched 3.00 GB' and m.written() == (3 << 30) + (1 << 20)
+    assert said[-1] == 'Patched 3.00 of 3.0 GB' and m.written() == (3 << 30) + (1 << 20)
+    assert PM.patched_text(300 << 20, 900 << 20) == 'Patched 300 of 900 MB'
+    assert PM.patched_text(5 << 20, 0) == 'Patched 5 MB' and PM.patched_text(5 << 20, 1 << 20) == 'Patched 5 MB'
     assert PM.patched_text(850 * 2**20) == 'Patched 850 MB' and PM.patched_text(int(10.34 * 2**30)) == 'Patched 10.34 GB'
     assert PM.patched_text(2**30 + 11 * 2**20) == 'Patched 1.01 GB'     # about 10 MB more: the count moves
+
+
+def test_the_bar_does_not_reach_99_while_gigabytes_are_left_to_write():
+    """1.01 P7 (player: "99 % with 8 GB, then past 16 GB"): a first Patch with every jersey pack makes the jerseys for
+    about 98 % of its planned time, so the time alone put the bar at 98 % before 16 GB of team art were written, and it
+    stood at 98-99 % while the count climbed. Now the bytes left hold it back; the end of the write still ends near full,
+    and the bar never goes back. The planned total stays at or above the count (never "of 0", never less)."""
+    GB, MB = 1 << 30, 1 << 20
+    clock, said = Clock(), []
+    m = PM.Meter(lambda text, share, amount: said.append((share, amount)),
+                 {'write': 3e-9, 'verify': 1.5e-9, 'kits': 3.0 / MB / 8, 'time:t': 5.0}, clock=clock,
+                 amount=PM.patched_text)
+    m.plan('prep', 'time:t', 1)
+    m.plan('kits:nhl', 'kits', 10 * GB, writes=True)
+    m.written_bytes('kits:nhl', 10 * GB)
+    m.plan('write', 'write', 16 * GB, writes=True)
+    m.plan('verify', 'verify', 16 * GB)
+    m.begin('prep')
+    clock.t += 5
+    m.begin('kits:nhl')
+    for i in range(1, 101):
+        clock.t += 10 * 1024 * 3.0 / 8 / 100
+        m.share_of('kits:nhl', i / 100)
+    at_write = m.share()
+    assert at_write <= 1 - PM.BYTE_WEIGHT * 16 / 26 + 1e-9          # was 0.98
+    m.begin('write')
+    shares = []
+    for n in range(64):                                              # 2 GB/s into the PC's memory, then 100 MB/s
+        clock.t += (256 * MB) / (2 * GB if n < 32 else 100 * MB)
+        m.tick('write', 256 * MB)
+        shares.append(m.share())
+    assert shares[31] <= 1 - PM.BYTE_WEIGHT * 8 / 26 + 1e-9          # 8 GB left: not near full
+    assert shares == sorted(shares) and shares[-1] > shares[31] + 0.05  # it moves with the write
+    assert m.written() <= m.planned() == 26 * GB
+    assert said[-1][1] == 'Patched 26.00 of 26.0 GB'
+    m.begin('verify')                                                # all written: the time alone again
+    for n in range(64):
+        clock.t += (256 * MB) * 1.5e-9
+        m.tick('verify', 256 * MB)
+        shares.append(m.share())
+    assert shares == sorted(shares) and shares[-1] >= 0.98
+    small = PM.Meter(lambda *a: None, {'a': 1.0}, clock=Clock())
+    small.plan('copy', 'a', 100 << 20, writes=True)                  # under a GB written: the time alone, as before
+    small.begin('copy')
+    small.tick('copy', 100 << 20)
+    assert small.share() == PM.CAP
 
 
 def test_the_help_bar_line_carries_the_count_only_while_given():
@@ -420,6 +468,7 @@ def test_the_team_art_written_again_after_a_patch_that_kept_it_has_its_share_of_
     monkeypatch.setattr(patch, 'art_layer_work', lambda *a, **k: 0)
     monkeypatch.setattr(patch, 'art_layer_bytes', lambda *a, **k: art_bytes)
     monkeypatch.setattr(overlay, 'copy_size', lambda *a, **k: 0)
+    monkeypatch.setattr(patch_ctl, '_free', lambda path: None)     # this PC's drives play no part (1.01 P7's check)
     speeds = dict(PM.default_speeds(), kits=1e-7)           # the jerseys: 100 s; the write 26 s, its read back 13 s
     clock = Clock()
     m = PM.Meter(lambda text, share: None, speeds, clock=clock)
@@ -449,3 +498,34 @@ def test_the_team_art_written_again_after_a_patch_that_kept_it_has_its_share_of_
     assert at_write == pytest.approx(1 - (m._est(m._phases['write']) + m._est(m._phases['verify']) + 2.0) / planned,
                                      abs=0.03)
     assert at_write < 0.8
+
+
+def test_patch_checks_both_drives_before_the_jerseys_and_is_never_stricter_than_the_art_check(monkeypatch, tmp_path):
+    """1.01 P7: the room is checked in the scan, before the jerseys are made (art.check_size looked only after them, so a
+    full drive cost the jersey time first). The game's drive needs the team art, the cache's drive the jerseys still to
+    make at KIT_STORED of their textures less the file a family made again replaces; one drive holding both needs both.
+    The art counts at ART_COUNTED, so a drive with just the room the later check wants passes."""
+    from overtime_roster.app import patch_ctl
+    GB = 1 << 30
+    game, cache = tmp_path / 'game', tmp_path / 'cache'
+    game.mkdir()
+    cache.mkdir()
+    (cache / 'alts_clubs_local.zip').write_bytes(b'x' * 1000)
+    old = patch.KitJob('clubs', str(cache / 'alts_clubs_local.zip'), {}, None, 5, None, 8 * GB)
+    new = patch.KitJob('nhl', str(cache / 'alts_nhl_local.zip'), {}, None, 5, None, 4 * GB)
+    kept = patch.KitJob('intl', str(cache / 'alts_intl_local.zip'), {}, None, 0, None, 0)
+    drives = {}
+    monkeypatch.setattr(patch_ctl, '_free', lambda path: drives[os.path.basename(path)])
+    kits = 12 * GB * patch_ctl.KIT_STORED - 1000
+    drives.update(game=(16 * GB + patch_ctl.ART_SPARE, 1, 'D:'), cache=(kits + patch_ctl.ART_SPARE, 2, 'C:'))
+    patch_ctl.check_space(str(game), str(cache), [old, new, kept], 16 * GB)    # the art check's own limit: passes
+    drives['cache'] = (kits + patch_ctl.ART_SPARE - GB, 2, 'C:')
+    with pytest.raises(patch_ctl.Refused, match=r"on C: .*the jerseys in the app's cache\), "):
+        patch_ctl.check_space(str(game), str(cache), [old, new, kept], 16 * GB)
+    drives.update(game=(10 * GB, 1, 'D:'), cache=(10 * GB, 1, 'D:'))           # one drive: both counted
+    with pytest.raises(patch_ctl.Refused, match=r'on D: .*team art beside NHL 19 and the jerseys'):
+        patch_ctl.check_space(str(game), str(cache), [old, new, kept], 7 * GB)    # 6.65 + 3 + 1 > 10
+    patch_ctl.check_space(str(game), str(cache), [kept], 7 * GB)               # nothing to make: the art alone fits
+    patch_ctl.check_space(str(game), str(cache), [old, new], 0)                # art off: the jerseys alone fit
+    monkeypatch.setattr(patch_ctl, '_free', lambda path: None)                 # a drive that does not read: no say
+    patch_ctl.check_space(str(game), str(cache), [old, new], 100 * GB)

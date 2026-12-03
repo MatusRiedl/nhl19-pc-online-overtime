@@ -216,6 +216,11 @@ def risk_note(names):
 FILE_LABELS = {**{k: v[0] for k, v in DLSS_FILE_KINDS.items()}, 'fg': dlssfiles.FG_LABEL}   # what _fetch_dlss gets
 
 
+def os_name():
+    """'windows', 'linux' or 'mac': the setup slice's `os`, for the help text's program and folder names (1.01 L7)."""
+    return {'win32': 'windows', 'darwin': 'mac'}.get(sys.platform, 'linux')
+
+
 class SetupController(Part):
     SLICES = {'setup': 'view'}
     CALLS = {'setup_refresh': 'setup_refresh', 'setup_pick_emulator': 'pick_emulator',
@@ -313,8 +318,12 @@ class SetupController(Part):
         if self.v1_moved:
             self.ctl.host.log(f'Overtime Native v1 is retired: this player moves to the {self._build_label()} build, once.')
         try:
-            if boost.remove_retired() == 'removed':
+            gone = boost.remove_retired()
+            if gone == 'removed':
                 self.ctl.host.log('Overtime Native v1 removed from the app folder boost\\nightly (retired in 1.00.0).')
+            elif gone == 'kept':
+                self.ctl.host.log('Overtime Native v1 is retired, but boost\\nightly holds a user folder (saves and '
+                                  'sign-in): kept as it is.')
         except Exception as err:    # log only: the app starts anyway
             self.ctl.host.log(f'Overtime Native v1 folder not removed now: {err}')
 
@@ -393,7 +402,7 @@ class SetupController(Part):
             self._looks += 1
             look = self._looks
             self.checking = True
-            emulator, host, game_dir = self.emulator, self.server['host'], ctl.game_dir
+            emulator, host, game_dir, chosen = self.emulator, self.server['host'], ctl.game_dir, self.build
             custom_game = bool(self.custom.get('game'))
             announce = announce and not ctl.busy
 
@@ -419,8 +428,18 @@ class SetupController(Part):
             krav.start()
             step(0)
             emus = gamesetup.find_emulators(near=gamesetup.around(game_dir, 2) if game_dir else ())
-            emu = emulator if emulator and os.path.isfile(emulator) else (emus[0] if emus else '')
-            user = gamesetup.emu_user_dir(emu) if emu else ''
+            if emulator and os.path.isfile(emulator):
+                emu = emulator
+                user = gamesetup.emu_user_dir(emu)
+            elif emulator and boost.build_of(emulator) is not None:
+                # one of the app's builds that is gone (Native v1's folder, removed in 1.00.0): the chosen build, here
+                # or got at Play, with its data folder; never another shadPS4 found on this PC, whose own user folder
+                # would look like lost saves and sign-in (1.00.0 report)
+                emu = boost.here(chosen)
+                user = gamesetup.emu_user_dir(emu) if emu else gamesetup.appdata_dir()   # the builds' data folder
+            else:
+                emu = emus[0] if emus else ''
+                user = gamesetup.emu_user_dir(emu) if emu else ''
             build = gamesetup.emulator_build(emu) if emu else None
             step(1)
             # NHL 19 beside the folder set and beside shadPS4 too, not only in the folders shadPS4's config lists
@@ -452,6 +471,7 @@ class SetupController(Part):
                 'overlay': overlay.status(follow or game_dir) if game and game['ok'] else None,
                 'network': gamesetup.network_settings(user) if user else {},
                 'users': users, 'log': log, 'users_time': users_time,
+                'pad': gamesetup.pad_warning(log, (gamesetup.shadnet_player(user) or {}).get('user_id')) if user else '',
                 'firewall': firewall, 'host': host, 'server': answers,
                 'running': overlay.emulator_running(),
                 'clean': gamesetup.load_clean(),
@@ -1081,17 +1101,33 @@ class SetupController(Part):
                 self.ctl.host.log(f'shadPS4: the {self._build_label(build)} build ({exe})')
             self._remember()
 
+    def _pad_hint(self, emu):
+        """The Help bar once a game started from Play plays as another user than the player's own (1.01 plan F3).
+        True once said. Never raises."""
+        try:
+            user = gamesetup.emu_user_dir(emu)
+            own = (gamesetup.shadnet_player(user) or {}).get('user_id')
+            text = gamesetup.pad_warning(gamesetup.shadnet_log(user), own)
+        except Exception:   # noqa: BLE001 (a hint must never stop the watch)
+            return False
+        if not text:
+            return False
+        self.ctl.host.log(f'Play: {text}')
+        self.ctl.say(text, 'caution')
+        return True
+
     def _watch_play(self, emu, proc):
         """Until NHL 19 closes: the emulator log for the first PLAY_WATCH_SECONDS (did the patch apply, is ShadNet
         signed in?), then only whether it still runs. Its exit ends 'running', so the Play button and the patch tab's
         "shadPS4 runs" come back (they stayed greyed after a game longer than the log window)."""
         end = time.monotonic() + PLAY_WATCH_SECONDS
-        info = None
+        info, pad_told = None, False
         while True:
             time.sleep(5)
             reading = time.monotonic() < end
             if reading:
                 info = launch.check(emu)
+                pad_told = pad_told or self._pad_hint(emu)
             exited = proc.poll() is not None
             with self.ctl.lock:
                 was = (self.play or {}).get('state')
@@ -1100,9 +1136,12 @@ class SetupController(Part):
                     self.ctl.patch_running = False
             if exited:
                 self.ctl.changed('setup', 'patch', 'app')
-                mp = getattr(self.ctl, 'multiplayer', None)
-                if mp is not None and sys.platform != 'win32':
-                    mp.first_run(emu, self.ctl.game_dir)     # Linux, macOS, opted in: once per build (firstrun.py)
+                # 1.01 (plan C1): the log kept, a crash told and reported (reports on), the Linux / macOS first-run
+                # report. Before 1.01 this looked up `ctl.multiplayer`, which the Controller never had (its parts
+                # are in ctl.parts): no report ever went after Play, the first-run one on Linux included.
+                mp = (getattr(self.ctl, 'parts', None) or {}).get('multiplayer')
+                if mp is not None:
+                    mp.after_game(emu, 'play', exit_code=getattr(proc, 'returncode', None))
                 return
             if reading or was != 'running':
                 self.ctl.changed('setup', 'app')
@@ -2816,7 +2855,11 @@ class SetupController(Part):
     @staticmethod
     def _shadnet_tile(f, tile):
         """As deep as shadPS4's files go: users.json (ShadNet on, an Online ID, a password filled in) and its log
-        of the last run (signed in, or refused). The tooltip says what was checked."""
+        of the last run (signed in, or refused). The tooltip says what was checked. A last run that played as another
+        user than the player's own (the pad in slot 2, 1.01 plan F3) comes first, until users.json changes."""
+        pad, last = f.get('pad') or '', (f.get('log') or {}).get('when')
+        if pad and last is not None and (f.get('users_time') is None or last >= f['users_time']):
+            return tile('shadnet', 'Wrong user', 'caution', pad)
         on = [u for u in f.get('users') or [] if u.get('shadnet')]
         if not on:
             return tile('shadnet', 'Not signed in', 'caution',
@@ -2846,6 +2889,10 @@ class SetupController(Part):
         host = f.get('host') or self.server['host']
         if ok:
             return tile('network', 'Server answers', 'good', f'The Overtime server ({host}) answers.')
+        if why == gamesetup.NAME_FAILED:        # 1.01 O3: DNS, named
+            return tile('network', 'Name not found', 'bad', f'This PC could not look up {host} (DNS), so nothing '
+                        'reached the server. Check your internet; if it stays, restart the router or set another DNS '
+                        'server on this PC (1.1.1.1 or 8.8.8.8), then check again.')
         if host != SERVER['host']:
             return tile('network', 'No answer', 'bad', f'The server you set ({host}) does not answer. Check the '
                                                        'address under Online, then check again.')
@@ -2882,6 +2929,8 @@ class SetupController(Part):
 
     @staticmethod
     def _firewall(emulator, allows):
+        if sys.platform != 'win32':         # 1.01 L7: Windows' own firewall; elsewhere no row (nothing to allow there)
+            return None
         if not emulator:
             return {'tone': '', 'text': 'Find NHL 19 first.', 'can_fix': False}
         # Optional since 0.83.0: matches run through the Overtime relay. A rule only matters for a direct link (the
@@ -2976,6 +3025,7 @@ class SetupController(Part):
             beta1 = self.snap_setup()       # the lock is re-entrant (re/scripts/oneclick_run.py reads these keys)
             return dict(beta1, **{
                 'first': first,
+                'os': os_name(), 'data_label': gamesetup.data_label(),     # 1.01 L7: the help text names this system's
                 'emulator': {'path': emulator, 'build': (f"{build['branch']} · {build['version']}" if build else
                                                          'shadPS4' if emulator else '')},
                 'checks': checks,

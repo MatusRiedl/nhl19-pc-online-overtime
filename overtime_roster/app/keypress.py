@@ -42,10 +42,15 @@ def emulator_pids():
     return pids
 
 
+def works():
+    """Overtime can press keys in the game's window: Windows only (1.01 L7: the Multiplayer switch says so elsewhere)."""
+    return sys.platform == 'win32'
+
+
 def press(key=DEFAULT_CROSS, hold=0.3):
     """Press `key` (a letter or digit) in the shadPS4 window. True when it was posted, False without a window (or off
     Windows)."""
-    if sys.platform != 'win32' or len(key) != 1:
+    if not works() or len(key) != 1:
         return False
     import ctypes.wintypes as wt
     user32 = ctypes.WinDLL('user32', use_last_error=True)

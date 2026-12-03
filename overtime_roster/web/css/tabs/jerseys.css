@@ -59,6 +59,12 @@
 .tab-jerseys .jg-chip { display: inline-flex; align-items: center; gap: 5px; background: var(--panel); color: var(--text-soft);
   padding: 1px 7px; font-size: 12px; cursor: help; }
 .tab-jerseys .jg-chip i { display: inline-block; }
+/* a changed row's pieces are switches (1.01, P6): on = takes the new colour, out = keeps its own */
+.tab-jerseys button.jg-chip.tog { border: 1px solid var(--line, rgba(255, 255, 255, .14)); font: inherit; font-size: 12px;
+  cursor: pointer; color: var(--text); }
+.tab-jerseys button.jg-chip.tog:hover { border-color: var(--text-3); }
+.tab-jerseys button.jg-chip.tog.faint { font-style: italic; }
+.tab-jerseys button.jg-chip.tog.out { background: transparent; color: var(--text-3); text-decoration: line-through; }
 
 /* the preview (sticky on wide panes) */
 .tab-jerseys .jg-preview { position: sticky; top: 0; align-self: start; background: var(--panel-deep);

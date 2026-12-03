@@ -40,6 +40,9 @@ class FakeCtl:
     def changed(self, *names):
         self.pushed += names
 
+    def say(self, text, tone='info', progress=None, amount=None):
+        self.said = getattr(self, 'said', []) + [(text, tone)]
+
 
 class FakeService:
     """The lobby API as lobby_client calls it: one lobby, two players, scripted answers."""
@@ -154,7 +157,10 @@ class FakeService:
 
 
 @pytest.fixture
-def mp(tmp_path):
+def mp(tmp_path, monkeypatch):
+    games = tmp_path / 'logs' / 'games'
+    games.mkdir(parents=True)
+    monkeypatch.setattr(MC.gamelogs, 'folder', lambda: str(games))     # each test keeps its game logs apart
     ctl = FakeCtl(tmp_path)
     part = MC.MultiplayerCtl(ctl)
     part.threads = False
@@ -266,6 +272,10 @@ def test_signing_in_checks_with_shadnet_and_needs_no_game_run(mp, tmp_path, monk
     assert (v['ext'], v['ext_from'], v['ext_why']) == (501, 'shadnet', '')
     assert mp.ctl.prefs['multiplayer']['shadnet'] == {'npid': 'Skater_2', 'account': 501}
     assert 's3cret' not in json.dumps(mp.ctl.prefs)                            # the password stays in users.json only
+    # 1.01 round D: the Details log names the Online ID as shadPS4 does (npid='...'), so a Logs send or zip takes out an
+    # Online ID changed since, which no users.json holds any more
+    named = [line for line in mp.ctl.host.lines if 'Skater_2' in line]
+    assert named and all('Skater_2' not in CR.scrub(line) for line in named)
     mp.look()                                                                  # the old log does not undo it
     assert mp.ext() == (501, 'shadnet')
     again = MC.MultiplayerCtl(mp.ctl)                                          # nor a restart of the app
@@ -1047,6 +1057,11 @@ def test_why_the_service_did_not_answer_goes_to_the_error_log_once(mp, monkeypat
     assert mp.view()['error'] == MC.CERT_TEXT and len(logged) == 2
     mp._lobbies()                                         # it answers again: the words go
     assert mp.view()['error'] == ''
+    mp.service.fail = LC.LobbyDown('the lobby service did not answer (getaddrinfo failed)', name=True)
+    mp._lobbies()                                         # 1.01 O3: DNS named; the poller asks again by itself
+    assert mp.view()['error'] == MC.DNS_TEXT and 'look up' in MC.DNS_TEXT and len(logged) == 3
+    mp._lobbies()
+    assert mp.view()['error'] == ''
 
 
 def _roster_service(svc):
@@ -1429,8 +1444,8 @@ class Sent:
         self.send_error = send_error
         monkeypatch.setattr(CR, 'send', self.send)
         monkeypatch.setattr(CR, 'wanted', self.wanted)
-        monkeypatch.setattr(CR, 'collect', lambda emu, game_dir, text='', ext=None, match=None:
-                            {'ext': ext, 'match': match, 'emu_sha256': 'ab' * 32})
+        monkeypatch.setattr(CR, 'collect', lambda emu, game_dir, text='', ext=None, match=None, more=None:
+                            {'ext': ext, 'match': match, 'emu_sha256': 'ab' * 32, **(more or {})})
 
     def send(self, base, body, **k):
         if self.send_error:
@@ -1443,11 +1458,22 @@ class Sent:
         return self.answers.pop(0) if self.answers else (False, None)
 
 
-def _game(mp, monkeypatch, tmp_path, log_text, reports, typed=16349):
-    """A game that just closed: its log says log_text, the controller has (or not) the reports on."""
+_GAMES = [1_800_000_000]
+
+
+def _log(tmp_path, monkeypatch, log_text):
+    """shadPS4's log of a game that just closed (each one a minute after the last: gamelogs tells games apart by it)."""
     log = tmp_path / 'shad_log.txt'
     log.write_text(log_text, encoding='utf-8')
+    _GAMES[0] += 60
+    os.utime(log, (_GAMES[0], _GAMES[0]))
     monkeypatch.setattr(MC.launch, 'log_path', lambda emu: str(log))
+    return log
+
+
+def _game(mp, monkeypatch, tmp_path, log_text, reports, typed=16349):
+    """A game that just closed: its log says log_text, the controller has (or not) the reports on."""
+    _log(tmp_path, monkeypatch, log_text)
     mp.reports, mp.reports_asked = reports, True
     mp.typed_ext = typed
     seq = [True, False]
@@ -1458,6 +1484,24 @@ def _game(mp, monkeypatch, tmp_path, log_text, reports, typed=16349):
 
 CLEAN = 'Run: Vulkan gpuId: 0\nNormal game close\n'
 CRASH_LOG = CLEAN + 'SignalHandler: Unhandled Exception code 0xc0000005 at 0x809a91a5\n'
+
+
+def test_an_automatic_crash_report_scrubs_what_the_logs_window_scrubs(mp, tmp_path, monkeypatch):
+    """1.01 round D: the automatic report (no question asked) took out only the emulator's own users.json, the Logs
+    window also shadPS4's own folder; a portable emulator's crash report carried the Online ID kept there."""
+    appdata = tmp_path / 'appdata'
+    appdata.mkdir()
+    (appdata / 'users.json').write_text(json.dumps({'Users': {'user': [
+        {'user_name': 'shadPS4', 'shadnet_npid': 'AppSkater9'}]}}), encoding='utf-8')
+    monkeypatch.setattr(CR.gamesetup, 'emu_user_dir', lambda emu: str(tmp_path / 'portable-user'))
+    monkeypatch.setattr(CR.gamesetup, 'appdata_dir', lambda: str(appdata))
+    sent = Sent(monkeypatch)
+    _game(mp, monkeypatch, tmp_path, 'Lobby: AppSkater9 joined\n' + CRASH_LOG, reports=True)
+    assert [b['reason'] for b in sent.bodies] == ['crash']
+    assert 'AppSkater9' not in json.dumps(sent.bodies) and '<npid>' in sent.bodies[0]['log']
+    kept = MC.gamelogs.entries()[0]
+    with open(os.path.join(MC.gamelogs.folder(), kept['name']), encoding='utf-8') as f:
+        assert 'AppSkater9' not in f.read()
 
 
 def test_consent_off_sends_nothing_on_a_crash_or_an_early_end(mp, tmp_path, monkeypatch):
@@ -1478,16 +1522,17 @@ def test_consent_on_sends_a_crash_report(mp, tmp_path, monkeypatch):
 def test_linux_sends_the_first_run_report_only_with_consent(mp, tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(MC.crossplay, 'pool', lambda system=None: 'L')
-    monkeypatch.setattr(MC.firstrun, 'run', lambda emu, game_dir, text, base: calls.append((emu, text)) or 'rid9')
+    monkeypatch.setattr(MC.firstrun, 'run', lambda emu, game_dir, text, base, files=None:
+                        calls.append((emu, text)) or 'rid9')
     Sent(monkeypatch)
     _game(mp, monkeypatch, tmp_path, CLEAN, reports=False)
     assert calls == []
     _game(mp, monkeypatch, tmp_path, CLEAN, reports=True)
     assert calls == [('shadPS4.exe', CLEAN)]
-    monkeypatch.setattr(MC.firstrun, 'run', lambda *a: (_ for _ in ()).throw(CR.ReportError('no')))
+    monkeypatch.setattr(MC.firstrun, 'run', lambda *a, **k: (_ for _ in ()).throw(CR.ReportError('no')))
     mp.first_run('shadPS4.exe', 'game')                 # a refusal is logged, never raised
     monkeypatch.setattr(MC.crossplay, 'pool', lambda system=None: '')
-    monkeypatch.setattr(MC.firstrun, 'run', lambda *a: pytest.fail('Windows sends no first-run report'))
+    monkeypatch.setattr(MC.firstrun, 'run', lambda *a, **k: pytest.fail('Windows sends no first-run report'))
     mp.first_run('shadPS4.exe', 'game')
 
 
@@ -1575,7 +1620,288 @@ def test_a_reports_answer_must_be_yes_or_no(mp):
 
 def test_the_view_carries_the_reports_state(mp):
     view = mp.view()
-    assert view['reports'] == {'on': False, 'asked': False, 'busy': False, 'note': '', 'error': ''}
+    assert view['reports'] == {'on': False, 'asked': False, 'seen': False, 'busy': False, 'note': '', 'error': ''}
+
+
+# --- 1.01: reports on by default, every game's end, the kept log (plan C1, C2) -------------------------------------
+@pytest.mark.parametrize('asked, answer, seen, sends', [
+    (False, False, False, False),       # never answered, the notice not shown yet: nothing goes
+    (False, False, True, True),         # never answered, the notice shown: on (owner 2026-12-03)
+    (True, False, True, False),         # said no (before or after the notice): keeps no
+    (True, True, False, True),          # said yes
+])
+def test_reports_are_on_unless_the_player_said_no_once_the_notice_was_shown(mp, tmp_path, monkeypatch, asked, answer,
+                                                                             seen, sends):
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked, mp.reports_seen = answer, asked, seen
+    assert mp.reports_on() is sends and mp.view()['reports']['on'] is sends
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play')
+    assert [b['reason'] for b in sent.bodies] == (['crash'] if sends else [])
+
+
+def test_the_notice_shown_is_remembered(mp):
+    assert mp.notice_seen() == {'ok': True}
+    assert mp.ctl.prefs['multiplayer']['reports_seen'] is True
+    again = MC.MultiplayerCtl(mp.ctl)
+    assert again.reports_seen is True and again.reports_on() is True and again.reports_asked is False
+
+
+def test_a_crash_after_play_is_kept_reported_and_told(mp, tmp_path, monkeypatch):
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    saves = ("[Kernel.Fs] <Info> fs.cpp:160 Mount: Mounted '/savedata0' -> "
+             "'C:\\Users\\x\\shadPS4\\home\\1000\\savedata\\CUSA11126\\BEAGM0'\n")
+    _log(tmp_path, monkeypatch, saves + CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play', exit_code=3221225477)
+    body = sent.bodies[0]
+    assert body['reason'] == 'crash' and body['meta']['start'] == 'play' and body['meta']['exit_code'] == 3221225477
+    assert body['meta']['saves'] == 'BEAGM0' and body['meta']['match'] is None
+    kept = MC.gamelogs.entries()
+    assert len(kept) == 1 and kept[0]['crashed'] and kept[0]['kind'] == 'memory error' and kept[0]['report'] == 'rid1'
+    assert kept[0]['source'] == 'play' and kept[0]['saves'] == 'BEAGM0'
+    assert mp.ctl.said[0] == ('NHL 19 crashed (memory error). Sending its log to the Overtime server...', 'bad')
+    assert mp.ctl.said[-1] == ('NHL 19 crashed (memory error). Report sent: rid1. Post the id in our Discord if you '
+                               'want an answer.', 'good')
+
+
+def test_a_crash_report_carries_what_the_emulator_printed(mp, tmp_path, monkeypatch):
+    """1.01, plan L6: on Linux and macOS a crash report and the first-run report carry the last game's emulator
+    output (launch.output_path); nothing printed (Windows), no file in the report."""
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    out = tmp_path / 'emulator-output.txt'
+    monkeypatch.setattr(MC.launch, 'output_path', lambda: str(out))
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play', exit_code=139)
+    assert 'files' not in sent.bodies[0]
+    out.write_bytes(b'terminate called after throwing an instance of std::out_of_range\n')
+    _log(tmp_path, monkeypatch, CRASH_LOG + 'once more\n')
+    mp.after_game('shadPS4.exe', 'play', exit_code=134)
+    assert 'std::out_of_range' in sent.bodies[1]['files']['emulator-output.txt']
+    seen = []
+    monkeypatch.setattr(MC.crossplay, 'pool', lambda system=None: 'L')
+    monkeypatch.setattr(MC.firstrun, 'run', lambda emu, game_dir, text, base, files=None: seen.append(files) or 'r')
+    mp.first_run('shadPS4', 'game', CLEAN)
+    assert seen == [{'emulator-output.txt': 'terminate called after throwing an instance of std::out_of_range\n'}]
+    # L6 review: the reports run in the background; the next game may have started (and emptied the file) by then
+    later = []
+    monkeypatch.setattr(mp, '_run_report', later.append)
+    _log(tmp_path, monkeypatch, CRASH_LOG + 'a third game\n')
+    mp.after_game('shadPS4.exe', 'play', exit_code=134)
+    out.write_bytes(b'the next game\n')
+    later[0]()
+    assert 'std::out_of_range' in sent.bodies[2]['files']['emulator-output.txt'] and 'next game' not in str(seen[-1])
+
+
+def test_a_clean_game_after_play_is_kept_and_asks_the_server_nothing(mp, tmp_path, monkeypatch):
+    sent = Sent(monkeypatch, answers=[(True, 16)])
+    mp.reports, mp.reports_asked = True, True
+    _log(tmp_path, monkeypatch, CLEAN)
+    mp.after_game('shadPS4.exe', 'play', exit_code=0)
+    assert sent.bodies == [] and sent.asks == []        # early-end reports are a lobby game's only
+    assert [e['crashed'] for e in MC.gamelogs.entries()] == [False]
+    assert getattr(mp.ctl, 'said', []) == []
+
+
+def test_one_game_seen_by_both_watchers_is_handled_once(mp, tmp_path, monkeypatch):
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play')
+    mp.after_game('shadPS4.exe', 'lobby')
+    assert [b['reason'] for b in sent.bodies] == ['crash'] and len(MC.gamelogs.entries()) == 1
+
+
+def test_a_crash_with_reports_off_is_kept_and_points_to_logs(mp, tmp_path, monkeypatch):
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = False, True
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play')
+    assert sent.bodies == []
+    assert mp.ctl.said == [('NHL 19 crashed (memory error). Press Logs to send its log to Overtime.', 'bad')]
+    assert MC.gamelogs.entries()[0]['report'] == ''
+
+
+def test_a_crash_report_that_did_not_go_is_told_and_recorded(mp, tmp_path, monkeypatch):
+    Sent(monkeypatch, send_error=CR.ReportError('Too many reports from this PC lately. Try again later.'))
+    mp.reports, mp.reports_asked = True, True
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play')
+    assert mp.ctl.said[-1] == ('NHL 19 crashed (memory error). The report did not go: Too many reports from this PC '
+                               'lately. Try again later. Press Logs to send it.', 'bad')
+    assert MC.gamelogs.entries()[0]['error'].startswith('Too many reports')
+
+
+def test_no_log_means_nothing_is_kept_or_sent(mp, tmp_path, monkeypatch):
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    monkeypatch.setattr(MC.launch, 'log_path', lambda emu: str(tmp_path / 'missing.txt'))
+    mp.after_game('shadPS4.exe', 'play')
+    mp.after_game(None, 'play')
+    assert sent.bodies == [] and MC.gamelogs.entries() == []
+
+
+@pytest.mark.parametrize('asked, answer, seen, sends', [
+    (False, False, True, True),         # never answered, the notice shown: on by default (1.01 review: it read .reports)
+    (False, False, False, False),       # the notice not shown yet
+    (True, False, True, False),         # said no
+])
+def test_the_linux_first_run_report_follows_reports_on(mp, monkeypatch, asked, answer, seen, sends):
+    calls = []
+    monkeypatch.setattr(MC.crossplay, 'pool', lambda system=None: 'L')
+    monkeypatch.setattr(MC.firstrun, 'run', lambda emu, game_dir, text, base, files=None: calls.append(emu) or 'rid9')
+    Sent(monkeypatch)
+    mp.reports, mp.reports_asked, mp.reports_seen = answer, asked, seen
+    mp.first_run('shadPS4.exe', 'game', CLEAN)
+    assert calls == (['shadPS4.exe'] if sends else [])
+
+
+def test_an_unexpected_error_in_a_crash_report_never_leaves_sending_on_the_help_bar(mp, tmp_path, monkeypatch):
+    Sent(monkeypatch)
+    blocks = []
+    monkeypatch.setattr(MC.jobs, 'log_block', lambda err, step='': blocks.append(step))
+    monkeypatch.setattr(mp, '_send_report', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('boom')))
+    mp.reports, mp.reports_asked = True, True
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play')
+    assert blocks == ['Crash report']
+    assert mp.ctl.said[-1] == ('NHL 19 crashed (memory error). The report did not go: RuntimeError. Press Logs to '
+                               'send it.', 'bad')
+    assert MC.gamelogs.entries()[0]['error'] == 'RuntimeError.'
+
+
+def test_a_crash_of_no_known_kind_is_told_without_crash_twice(mp, tmp_path, monkeypatch):
+    """1.01 review: the Help bar said "NHL 19 crashed (crash)."."""
+    odd = '[Debug] <Critical> (main) Something nobody has seen before\n'
+    assert MC.CR.crash_kind(odd) == 'crash'
+    _log(tmp_path, monkeypatch, odd)
+    mp.after_game('shadPS4.exe', 'play')                        # reports off: only told
+    assert mp.ctl.said == [('NHL 19 crashed. Press Logs to send its log to Overtime.', 'bad')]
+    mp._say_crash({'kind': 'memory error'}, 'failed', err='')   # no reason given: no ": ." (third review)
+    assert mp.ctl.said[-1] == ('NHL 19 crashed (memory error). The report did not go. Press Logs to send it.', 'bad')
+
+
+def test_an_unexpected_error_in_an_early_end_report_is_logged_as_that(mp, tmp_path, monkeypatch):
+    """1.01 review: every unexpected error was logged as a "Crash report" one."""
+    Sent(monkeypatch)
+    blocks = []
+    monkeypatch.setattr(MC.jobs, 'log_block', lambda err, step='': blocks.append(step))
+    monkeypatch.setattr(mp, '_early_end', lambda ext: (_ for _ in ()).throw(RuntimeError('boom')))
+    mp.reports, mp.reports_asked = True, True
+    _log(tmp_path, monkeypatch, CLEAN)
+    mp.after_game('shadPS4.exe', 'lobby')
+    assert blocks == ['Early-end report'] and getattr(mp.ctl, 'said', []) == []
+
+
+def test_a_restart_goes_on_when_the_emulator_cannot_be_named(mp, monkeypatch):
+    """1.01 review: known_emulator() raising after the stop broke the lobby's restart."""
+    blocks = []
+    monkeypatch.setattr(MC.jobs, 'log_block', lambda err, step='': blocks.append(step))
+    mp.stop_emulator = lambda: 'stopped'
+    mp.running = lambda: False
+    monkeypatch.setattr(mp.ctl.setup, 'known_emulator', lambda: (_ for _ in ()).throw(OSError('gone')))
+    mp._restart_for_hook()
+    assert blocks == ['Keeping the stopped game log']
+
+
+def test_a_play_game_the_lobby_stops_is_kept_then_and_its_watch_adds_nothing(mp, tmp_path, monkeypatch):
+    """1.01 review: Play's watch saw the lobby's restart as its game's end a few seconds later and kept the next
+    game's log (or a second entry). Now the stopped game's log is kept at the stop, and that end is skipped."""
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    mp.stop_emulator = lambda: 'stopped'
+    mp.running = lambda: False
+    _log(tmp_path, monkeypatch, CLEAN)                          # the game Play started
+    mp._restart_for_hook()
+    assert [e['source'] for e in MC.gamelogs.entries()] == ['restart']
+    _log(tmp_path, monkeypatch, 'Run: Vulkan gpuId: 0\n')      # the lobby's start empties it
+    mp.after_game('shadPS4.exe', 'play', exit_code=1)           # Play's watch, a moment later
+    assert len(MC.gamelogs.entries()) == 1 and sent.bodies == [] and getattr(mp.ctl, 'said', []) == []
+    mp.app_stopped -= MC.APP_STOP_WINDOW + 1                    # a Play game long after: an end of its own
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play')
+    assert [e['source'] for e in MC.gamelogs.entries()] == ['play', 'restart']
+    assert [b['reason'] for b in sent.bodies] == ['crash']
+
+
+def test_a_crash_whose_log_cannot_be_kept_still_tells_what_became_of_its_report(mp, tmp_path, monkeypatch):
+    """1.01 cross-row review: a log copy that failed (a full disk) gave the report no entry, and the Help bar stayed
+    on "Sending its log..." whether the report went or not."""
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    monkeypatch.setattr(MC.gamelogs, 'keep', lambda *a, **k: (None, True))
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play')
+    assert [b['reason'] for b in sent.bodies] == ['crash']
+    assert mp.ctl.said[0] == ('NHL 19 crashed. Sending its log to the Overtime server...', 'bad')
+    assert mp.ctl.said[-1] == ('NHL 19 crashed. Report sent: rid1. Post the id in our Discord if you want an answer.',
+                               'good')
+    sent.send_error = MC.CR.ReportError('the server is busy')
+    _log(tmp_path, monkeypatch, CRASH_LOG + 'again\n')
+    mp.after_game('shadPS4.exe', 'play')
+    assert mp.ctl.said[-1] == ('NHL 19 crashed. The report did not go: the server is busy. Press Logs to send it.',
+                               'bad')
+
+
+def test_a_crash_report_that_fails_before_or_after_it_went_tells_the_help_bar_so(mp, tmp_path, monkeypatch):
+    """1.01 review of the cross-row fixes: a raise in the lobby match lookup left the Help bar on "Sending...", and a
+    raise after the report went said it did not go."""
+    sent = Sent(monkeypatch)
+    blocks = []
+    monkeypatch.setattr(MC.jobs, 'log_block', lambda err, step='': blocks.append(step))
+    mp.reports, mp.reports_asked = True, True
+    monkeypatch.setattr(mp, '_known_match', lambda: (_ for _ in ()).throw(KeyError('raw')))
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'lobby')
+    assert sent.bodies == [] and blocks == ['Crash report']
+    assert mp.ctl.said[-1] == ('NHL 19 crashed (memory error). The report did not go: KeyError. Press Logs to send it.',
+                               'bad')
+    monkeypatch.setattr(mp, '_known_match', lambda: None)
+    monkeypatch.setattr(mp, '_report_done', lambda **k: (_ for _ in ()).throw(RuntimeError('late')))
+    _log(tmp_path, monkeypatch, CRASH_LOG + 'again\n')
+    mp.after_game('shadPS4.exe', 'lobby')
+    assert [b['reason'] for b in sent.bodies] == ['crash'] and blocks[-1] == 'Crash report'
+    assert mp.ctl.said[-1] == ('NHL 19 crashed (memory error). Report sent: rid1. Post the id in our Discord if you '
+                               'want an answer.', 'good')
+    assert MC.gamelogs.entries()[0]['report'] == 'rid1'
+
+
+@pytest.mark.parametrize('stopped, still_running', [('failed', False), ('unsupported', False), ('stopped', True)])
+def test_a_restart_that_did_not_stop_the_game_hides_none_of_its_end(mp, tmp_path, monkeypatch, stopped, still_running):
+    """1.01 cross-row review: the stop's stamp was set before the stop and kept when it failed, so the game still
+    running and closed (or crashed) within two minutes was skipped: no log kept, no report, nothing told."""
+    sent = Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    mp.stop_emulator = lambda: stopped
+    mp.running = lambda: still_running
+    with pytest.raises(MC.gamesetup.SetupError):
+        mp._restart_for_hook()
+    _log(tmp_path, monkeypatch, CRASH_LOG)
+    mp.after_game('shadPS4.exe', 'play', exit_code=1)
+    assert [e['source'] for e in MC.gamelogs.entries()] == ['play']
+    assert [b['reason'] for b in sent.bodies] == ['crash']
+
+
+def test_the_first_run_report_never_carries_the_next_games_output(mp, tmp_path, monkeypatch):
+    """1.01 cross-row review: a game that printed nothing passed "no output" as None, which first_run read as "not
+    read yet" and read the file again in the background, after the next start may have filled it."""
+    Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    out = tmp_path / 'emulator-output.txt'
+    monkeypatch.setattr(MC.launch, 'output_path', lambda: str(out))
+    seen = []
+    monkeypatch.setattr(MC.crossplay, 'pool', lambda system=None: 'L')
+    monkeypatch.setattr(MC.firstrun, 'run', lambda emu, game_dir, text, base, files=None: seen.append(files) or 'r')
+    later = []
+    monkeypatch.setattr(mp, '_run_report', later.append)
+    _log(tmp_path, monkeypatch, CLEAN)
+    mp.after_game('shadPS4.exe', 'play', exit_code=0)          # printed nothing
+    out.write_bytes(b'the next game printed this\n')
+    later[0]()
+    assert seen == [None]
+    mp.first_run('shadPS4.exe', 'game', CLEAN)                 # called on its own: reads the file now
+    assert seen[-1] == {'emulator-output.txt': 'the next game printed this\n'}
 
 
 # --- the connection readout over the game (0.83.0) -----------------------------------------------------------------
@@ -1879,16 +2205,55 @@ def test_a_match_the_game_found_itself_gets_the_corner_readout_too(mp):
     assert rec.calls == []
 
 
-def test_the_open_play_watch_starts_only_with_the_readout_on(mp, monkeypatch):
+def test_the_open_play_watch_runs_one_at_a_time_also_without_the_readout(mp, monkeypatch):
+    """1.01 O2: the watch also feeds the lag line, so it starts where the HUD cannot draw (it waited for the readout
+    before) and starts the lag line over."""
     started = []
     monkeypatch.setattr(MC.threading, 'Thread', lambda **kw: type('T', (), {'start': lambda s: started.append(kw['name']),
                                                                            'is_alive': lambda s: True})())
+    mp.peak_ping = 250
+    mp.watch_open_link(Proc(1))                                                # this PC cannot draw the HUD
     mp.watch_open_link(Proc(1))
-    assert started == []                                                       # this PC cannot draw the HUD
-    mp.hud_ok = lambda: True
-    mp.watch_open_link(Proc(1))
-    mp.watch_open_link(Proc(1))
-    assert started == ['mp-link']                                              # one at a time
+    assert started == ['mp-link'] and mp.peak_ping == 0                        # one at a time
+
+
+def test_a_game_started_while_the_last_ones_watch_sleeps_gets_its_own(mp, monkeypatch):
+    """1.01 O2 review: the watch sleeps LAG_POLL (10 s) between asks, so a game started within 10 s of the last one's
+    end found it still alive and got none (no readout, no lag line). A watch whose game ended gives way; the old thread
+    wakes, sees it was replaced and stops without asking or touching the corner; the new one hides what the old left."""
+    made = []
+
+    class T:
+        def __init__(self, **kw):
+            self.kw = kw
+            made.append(self)
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return True
+    monkeypatch.setattr(MC.threading, 'Thread', T)
+
+    class Ended:
+        def poll(self):
+            return 0
+
+    class Runs:
+        def poll(self):
+            return None
+    mp.watch_open_link(Ended())
+    mp.watch_open_link(Runs())                     # the first game is over: the second gets its own watch
+    assert len(made) == 2 and made[1].kw['args'][1] is True
+    mp.watch_open_link(Runs())                     # its game still runs: one at a time
+    assert len(made) == 2
+    asked, hud = [], []
+    mp.client = lambda: type('C', (), {'link': lambda s, ext: asked.append(ext) or {'ping': 300, 'age': 0}})()
+    mp._hud_call = lambda *a, **k: hud.append(a)
+    mp.sleep = lambda s: None
+    mp.peak_ping = 0
+    mp._open_link_loop(Proc(5))                    # the old watch waking up: replaced, so it stops at once
+    assert asked == [] and hud == [] and mp.peak_ping == 0
 
 
 def test_a_lobby_start_waits_for_no_patch(mp, monkeypatch):
@@ -2139,3 +2504,107 @@ def test_the_host_picks_direct_p2p_and_the_view_shows_it_only_where_the_server_o
     assert 'fixed' in mp.set_net('server')['error']
     mp.lobby, mp.me = {**mp.lobby, 'state': 'open'}, 1
     assert 'host' in mp.set_net('server')['error']
+
+
+def test_off_windows_the_key_and_hud_switches_are_off_and_say_windows_only(mp, monkeypatch):
+    """1.01 L7: off Windows the app cannot press keys in the game's window or draw over it; the switches flipped and
+    did nothing. The slice says so (presses, hud.available) and the page disables them with "Windows only"."""
+    monkeypatch.setattr(keypress.sys, 'platform', 'linux')
+    mp.hud_ok = lambda: False
+    you = mp.view()['you']
+    assert you['presses'] is False and you['hud']['available'] is False
+    assert keypress.press('x') is False
+    slept, phases = [], []
+    monkeypatch.setattr(mp, 'sleep', slept.append)
+    monkeypatch.setattr(mp, '_phase', lambda *a, **k: phases.append((a, k)))
+    mp._titles('emu')                                  # the card says "press it" at once, no 80 s of waits first
+    assert mp.press_title and not mp._presses() and slept == [] and phases == [(('title',), {'manual': True})]
+    monkeypatch.setattr(keypress.sys, 'platform', 'win32')
+    assert mp.view()['you']['presses'] is True
+    import pathlib
+    page = (pathlib.Path(MC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'multiplayer.js').read_text(encoding='utf-8')
+    assert 'disabled=${s.you.presses === false}' in page and "'Windows only: press" in page
+    assert page.count('disabled=${!hud.available}') == 2
+    assert "setup.online.firewall ? 'firewall (optional), ' : ''" in page
+
+
+def test_the_roster_differ_note_names_the_matchs_roster_and_the_way_to_get_it():
+    """1.01 O1: a pair on different rosters was told to "press Update on both PCs" (the Roster tab's roster update, which
+    changes no online roster). The note now says whose roster the match plays and that opening Online Versus again
+    gets it (the game downloads it at PLAY when its CRC is out of date)."""
+    import pathlib
+    import shutil
+    import subprocess
+    page = (pathlib.Path(MC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'multiplayer.js').read_text(encoding='utf-8')
+    assert 'press Update' not in page and '${rosterDiffer(l)}' in page
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('no node here to run the page function')
+    start = page.index('export function rosterDiffer')
+    body = page[start:page.index('\nfunction Lobby', start)].replace('export ', '', 1)
+    cases = [{'partner': 'Ann', 'roster_mode': {'mode': 'server'}},
+             {'partner': 'Ann', 'host': True, 'roster_mode': {'mode': 'host'}},
+             {'host_name': 'Bob', 'roster_mode': {'mode': 'host'}}, {}]
+    script = body + '\nconsole.log(JSON.stringify(' + json.dumps(cases) + '.map(rosterDiffer)));'
+    out = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
+    assert out[0].startswith('You and Ann searched on different rosters. On both PCs, back out of Online Versus')
+    assert out[0].endswith("downloads the Overtime server's online roster.")
+    assert out[1].endswith('downloads your roster (sent at Ready).')
+    assert out[2].startswith('You and your friend') and out[2].endswith("downloads Bob's roster (sent at Ready).")
+    assert out[3].endswith("downloads the match's roster.")
+
+
+def test_a_laggy_match_leaves_a_vpn_line_until_the_next_game(mp, monkeypatch):
+    """1.01 O2: players on a VPN got no hint. The worst ping of the last game's match (the server's link figures, Play's
+    or a lobby's) at NHL 19's own red (200 ms) or above puts one line on the tab; the next game starts it over."""
+    assert mp.view()['lag'] is None
+    for link in ({'ping': 120}, None, {'ping': True}, {'ping': 'x'}, {'age': 1}):
+        mp._note_link(link)
+    assert mp.view()['lag'] is None                    # under the red, or no figures
+    mp._note_link({'ping': 240, 'age': 0.5})
+    mp._note_link({'ping': 180})
+    assert mp.view()['lag'] == {'ping': 240}
+    mp._new_game_link()
+    assert mp.view()['lag'] is None
+    mp._note_link({'ping': MC.LAG_PING})
+    assert mp.view()['lag'] == {'ping': 200}
+    import pathlib
+    page = (pathlib.Path(MC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'multiplayer.js').read_text(encoding='utf-8')
+    assert '${s.lag && html`<div class="mp-note warn">${lagNote(s.lag)}</div>`}' in page
+    assert 'up to ${lag.ping} ms ping' in page and 'turn it off for online games' in page
+
+
+def test_the_lag_line_counts_play_games_without_the_readout_and_each_next_round(mp):
+    """1.01 O2 review: a Play game with the corner off (or on Linux, no HUD) still notes its ping, slower and with no
+    corner calls; an old figure (a match that ended) does not count; a Next round in the open game starts it over."""
+    rec = RecordingHud()
+    mp.hud_ok, mp.make_hud = (lambda: False), (lambda: rec)
+    mp.set_ext('16349')
+    gaps = []
+    mp.sleep = gaps.append
+    answers = [{'age': 0.5, 'ping': 260}, {'age': MC.LINK_STALE + 1, 'ping': 900}, None]
+    mp.service.link = lambda ext: answers.pop(0) if answers else None
+    mp._open_link_loop(Proc(3))
+    assert gaps == [MC.LAG_POLL] * 3 and rec.calls == []
+    assert mp.view()['lag'] == {'ping': 260}
+    start_lobby(mp)
+    mp._start_job = lambda: None
+    mp.service.lobby['players'].append({'name': 'Bo', 'ready': True, 'launch': True, 'roster': 'same', 'stage': 'lobby'})
+    mp.service.lobby.update(state='launching')
+    mp.poll_once()
+    assert mp.view()['lag'] is None                    # a new launch (here or a Next round in the open game)
+
+
+def test_in_a_lobby_a_dns_failure_is_named_too(mp):
+    """1.01 O3 review: the in-lobby poll said only "did not answer. Still trying." for a failed name lookup."""
+    start_lobby(mp)
+    for _ in range(2):                                    # the fake fails once per setting; the words come at two
+        mp.service.fail = LC.LobbyDown('the lobby service did not answer (getaddrinfo failed)', name=True)
+        mp.poll_once()
+    assert mp.view()['error'] == MC.DNS_TEXT
+    mp.poll_once()                                        # it answers again: the words go
+    assert mp.view()['error'] == ''
+    for _ in range(2):
+        mp.service.fail = LC.LobbyDown('the lobby service did not answer (timed out)')
+        mp.poll_once()
+    assert mp.view()['error'] == 'The lobby service did not answer. Still trying.'

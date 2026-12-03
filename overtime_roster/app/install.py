@@ -18,7 +18,7 @@ import os
 import time
 from dataclasses import dataclass, field
 
-from overtime_core import art, gamefiles, overlay, rostercrc, rosterupdate, tdb
+from overtime_core import art, gamefiles, overlay, rostercrc, rosterupdate, tdb, teams
 
 from . import howto, jobs, report, savegame
 
@@ -91,13 +91,17 @@ def _title(save_dir):
 
 
 def run(session, game, target, name, save_dir, out_root, step=lambda key, state, text='': None, log=print,
-        now=None, overwrite=None, folder_slot=None, running=None, portraits=None):
+        now=None, overwrite=None, folder_slot=None, running=None, portraits=None, seattle_ice=None,
+        seattle_kit=None):
     """Run the pipeline. `step(key, state, text)` reports progress ('run', 'ok', 'fail', 'skip'). `overwrite`: a
     custom roster slot (savegame.slot_names) to replace instead of a new folder (after the backup). `folder_slot`: the slot
     a folder for another PC is made for (None: the next free one beside this PC's saves). The slot is baked into the
     folder (NAME, INDEX, param.sfo): a renamed copy lists in the game but does not load (checked in game 2026-10-27).
     `portraits` (patch.served_portraits): the photos the patch serves; each player of a person they have gets that
-    photo's art id in the file written (as Update does), the open roster keeps its own."""
+    photo's art id in the file written (as Update does), the open roster keeps its own. `seattle_ice`
+    (patch.served_ring): Seattle's centre ice rows as the served default has them (True its own ring, False the custom
+    one), in the file only; None leaves them (1.01, P2). `seattle_kit` (served_seattle's kit): the art Seattle's
+    jerseys wear in the served default (teams.SEATTLE_KIT), in the file only; None leaves them."""
     now = now or datetime.datetime.now()
     stamp = now.strftime('%Y%m%d-%H%M%S')
     name = (name or 'Overtime roster').strip()[:64]
@@ -157,7 +161,21 @@ def run(session, game, target, name, save_dir, out_root, step=lambda key, state,
             log(f'Roster keys put in the order the game reads: {fixed} key(s).')
         bios = db[art.BIOS] if art.BIOS in db else None
         kept = bios.state() if bios is not None and portraits and portraits[0] else None
+        ice = {} if seattle_ice is None else {n: db[n].state() for n in (teams.TEAMS, teams.CUSTOM) if n in db}
+        kit = {} if seattle_kit is None else {n: db[n].state() for n, _ in teams.SEATTLE_KIT if n in db}
         try:
+            if kit:     # in the file only, as the ring below; the server's roster file has no customteamjerseys
+                worn = teams.jersey_art(db, schema, seattle_kit, jerseys=[j for j in teams.SEATTLE_KIT if j[0] in kit])
+                if worn:
+                    log(f"Seattle's kit: {len(worn)} jersey rows on art {seattle_kit}, as the patch serves it.")
+            if ice:     # in the file only, like the photos: the open roster's tables are restored below
+                try:
+                    moved = teams.seattle_center_ice(db, seattle_ice)
+                except (KeyError, StopIteration):       # no Seattle rows: nothing to set
+                    moved = 0
+                if moved:
+                    log(f"Seattle's centre ice: {moved} team rows on "
+                        f"{'its own logo' if seattle_ice else 'the custom ring'}, as the patch serves it.")
             if kept is not None:    # the photos by person, in the file only (the tables are the open roster's)
                 found = art.player_portraits(db, portraits[1], art.year_shift_of(db, portraits[1]))
                 art.portrait_flags(db, tdb.Database.parse(gamefiles.default_database(game.game_dir)[0], schema),
@@ -167,8 +185,13 @@ def run(session, game, target, name, save_dir, out_root, step=lambda key, state,
             order = group_order(schema, 'rosterupdate')
             crc = rostercrc.roster_crc(tdb.Database([db[t] for t in order], db._header))  # of what is written
         finally:
-            if kept is not None:
-                bios.restore(kept)
+            try:
+                if kept is not None:
+                    bios.restore(kept)
+            finally:    # a raise in the photos' restore never leaves Seattle's rows changed (1.01 review; the rows'
+                        # restore is a plain copy back into their buffers)
+                for n, st in (*ice.items(), *kit.items()):
+                    db[n].restore(st)
         log(f'Built {len(db.tables)} tables, {len(blob):,} bytes. Roster CRC {crc}.')
         step('build', 'ok', f'{len(db.tables)} tables, {len(blob) // 1024} KB')
 

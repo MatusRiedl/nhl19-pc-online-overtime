@@ -1015,6 +1015,21 @@ def test_a_patch_file_of_another_version_still_asks_for_patch(sc):
     assert sc.ctl.said[-1] == ('Server set to 192.168.1.15. Patch the game again to use it.', 'good')
 
 
+def test_a_money_table_patch_does_not_know_is_named_and_the_patch_goes_on(sc, monkeypatch):
+    """1.01, P1 (a 1.00.0 report: "capdefs.brk is not the capdefs.brk this patch knows" stopped the whole Patch)."""
+    from overtime_roster.app import patch_ctl
+    logged = []
+    monkeypatch.setattr(sc.ctl.host, 'log', lambda *a: logged.append(' '.join(map(str, a))))
+    monkeypatch.setattr(overlay, 'apply', lambda game_dir, layers, **kw: {'layers': {
+        'league': {'alignment': 'SEA Pacific, UTA Central', 'money_skipped': 'databigs/boot.big'}}})
+    sc.ctl.patch_want.update(league=True)
+    sc.setup_refresh()
+    sc.setup_patch()
+    text, tone = sc.ctl.said[-1]
+    assert tone == 'good' and text.endswith(patch_ctl.MONEY_SKIPPED)
+    assert any('databigs/boot.big' in line and 'kept as it is' in line for line in logged)
+
+
 def test_a_game_without_english_text_is_patched_without_the_text_layers(sc, monkeypatch):
     """CUSA11116 (2026-11-03): no English text file leaves the text layers out with a line; the rest goes in."""
     from overtime_roster.app import patch_ctl
@@ -1729,6 +1744,20 @@ def test_play_comes_back_when_the_game_closes_after_the_log_window(sc, monkeypat
     assert max(checks) < SC.PLAY_WATCH_SECONDS + 5   # the log is read in the first window only
 
 
+def test_the_end_of_a_game_started_from_play_goes_to_the_multiplayer_part(sc, monkeypatch):
+    """1.01 (plan C1): the Play watch hands the game's end to multiplayer_ctl.after_game with the exit code (the kept
+    log, the crash report). Before, it looked up `ctl.multiplayer`, which the Controller never had."""
+    monkeypatch.setattr(SC.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(launch, 'check', lambda emu: {})
+    seen = []
+    sc.ctl.parts = {'multiplayer': types.SimpleNamespace(after_game=lambda emu, source, exit_code=None:
+                                                         seen.append((emu, source, exit_code)))}
+    proc = types.SimpleNamespace(pid=7, poll=lambda: 1, returncode=1)
+    sc._watch_play('emu.exe', proc)
+    assert seen == [('emu.exe', 'play', 1)]
+    assert not hasattr(sc.ctl, 'multiplayer')
+
+
 def test_patch_makes_the_roster_on_its_own_thread():
     """patch_ctl.in_background: fn runs on another thread (with its own cached archive tables); result() hands back its
     value, or raises what it raised."""
@@ -1906,3 +1935,64 @@ def test_patch_serves_the_leagues_my_edits_keeps(sc, monkeypatch):
     sc.setup_refresh()
     sc.setup_patch()
     assert got == [[khl]]
+
+
+def test_a_run_as_another_user_is_named_on_the_shadnet_tile_and_after_play(sc, monkeypatch):
+    """1.01 plan F3: the pad in slot 2 (NHL 19 played as user 1001): the ShadNet tile says so until users.json changes,
+    and Play's watch says it once on the Help bar."""
+    from test_gamesetup import PAD_LOG
+    user = sc.world['user']
+    (user / 'log').mkdir(exist_ok=True)
+    (user / 'log' / 'shad_log.txt').write_bytes(PAD_LOG)
+    os.utime(user / 'users.json', (1_700_000_000, 1_700_000_000))
+    sc.setup_refresh()
+    tile = next(c for c in sc._checks(sc.found, False) if c['key'] == 'shadnet')
+    assert tile['tone'] == 'caution' and tile['value'] == 'Wrong user' and 'user 1001, not as your user 1000' in tile['text']
+    os.utime(user / 'users.json', None)                     # the player changed users.json since: no old warning
+    sc.found['users_time'] = os.path.getmtime(user / 'users.json') + 1
+    tile = next(c for c in sc._checks(sc.found, False) if c['key'] == 'shadnet')
+    assert tile['value'] != 'Wrong user'
+    monkeypatch.setattr(SC.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(launch, 'check', lambda emu: {})
+    polls = iter([None, None, None, 0])
+    proc = types.SimpleNamespace(pid=7, poll=lambda: next(polls), returncode=0)
+    sc.ctl.said.clear()
+    sc._watch_play(str(sc.world['emu']), proc)
+    told = [t for t, tone in sc.ctl.said if 'played as user 1001' in t]
+    assert len(told) == 1 and ('Play: ' + told[0]) in sc.ctl.host.logs
+
+
+def test_off_windows_there_is_no_firewall_row_and_the_help_names_that_system(monkeypatch):
+    """1.01 L7: the Firewall row's Allow... asked Windows' firewall; on Linux it said "Find NHL 19 first." with the game
+    found. No row there now, and the help text names the system's own program and folders (the slice's os)."""
+    monkeypatch.setattr(SC.sys, 'platform', 'linux')
+    assert SC.SetupController._firewall('/games/shadps4', None) is None
+    assert SC.os_name() == 'linux'
+    monkeypatch.setattr(SC.sys, 'platform', 'darwin')
+    assert SC.os_name() == 'mac' and SC.SetupController._firewall('/games/shadps4', None) is None
+    monkeypatch.setattr(SC.sys, 'platform', 'win32')
+    assert SC.os_name() == 'windows' and SC.SetupController._firewall('C:/emu/shadPS4.exe', None)['can_fix']
+    import pathlib
+    page = (pathlib.Path(SC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'setup.js').read_text(encoding='utf-8')
+    assert '${fw && html`<span class="field-label">Firewall</span>' in page
+    assert 'where.os = s.os' in page and 'where.data = s.data_label' in page
+    assert page.count('shadPS4QtLauncher.exe or shadPS4.exe') == 1      # in emuNames() alone
+    assert 'sections=${boostInfo(' in page and 'sections=${BOOST_INFO}' not in page
+
+
+def test_a_server_name_that_does_not_resolve_is_named_in_the_network_check(monkeypatch):
+    """1.01 O3: the Network check said "does not answer. Check your internet" for a failed DNS lookup too."""
+    import http.client
+    import socket
+
+    def no_name(self, *a, **kw):
+        raise socket.gaierror(11001, 'getaddrinfo failed')
+    monkeypatch.setattr(http.client.HTTPSConnection, 'request', no_name)
+    assert gamesetup.server_answers('ot.example') == (False, gamesetup.NAME_FAILED)
+    me = types.SimpleNamespace(server=dict(SC.SERVER))
+    tile = SC.SetupController._network_tile(me, {'server': (False, gamesetup.NAME_FAILED), 'host': 'ot.example'},
+                                            lambda key, title, tone, text: (title, tone, text))
+    assert tile[:2] == ('Name not found', 'bad') and 'could not look up ot.example (DNS)' in tile[2]
+    other = SC.SetupController._network_tile(me, {'server': (False, 'timed out'), 'host': SC.SERVER['host']},
+                                             lambda key, title, tone, text: (title, tone, text))
+    assert other[:2] == ('No answer', 'bad')

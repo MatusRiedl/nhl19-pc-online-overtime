@@ -75,6 +75,17 @@
 /* the Advanced grid is narrow: room for the full server address next to the button column (0.83.0) */
 .tab-multiplayer .mp-adv-body .su-lines { column-gap: 8px; }
 .tab-multiplayer .mp-adv-body .su-server { padding: 0 8px; font-size: 13.5px; }
+/* 1.01, S3 (a 1.00.0 report): in the 270-320 px column of a wide window the three columns left the field 81 px
+   ("ot.puckpeal"); under 420 px each label heads its row, and the field or text takes the width beside the button */
+.tab-multiplayer .mp-adv-body { container-type: inline-size; }
+@container (max-width: 420px) {
+  .tab-multiplayer .mp-adv-body .su-lines { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  .tab-multiplayer .mp-adv-body .su-lines > .field-label { grid-column: 1 / -1; margin-top: 8px; }
+  .tab-multiplayer .mp-adv-body .su-lines > .field-label:first-child { margin-top: 0; }
+  .tab-multiplayer .mp-adv-body .su-lines > .btn { grid-column: 2; }
+  .tab-multiplayer .mp-adv-body .su-lines > .su-cpu-st { grid-column: 1; }
+  .tab-multiplayer .mp-adv-body .su-lines > :is(.su-hint, .su-fw.wide, .su-cpu-st.wide, .mp-opt, .su-row-note) { grid-column: 1 / -1; }
+}
 /* the name row (only before a ShadNet account) */
 .tab-multiplayer .mp-fact { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px 4px 14px; background: var(--tile);
   box-shadow: inset 3px 0 0 var(--text-off); }

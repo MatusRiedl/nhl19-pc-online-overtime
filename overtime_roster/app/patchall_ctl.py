@@ -92,7 +92,9 @@ class PatchAllCtl(Part):
             return {'error': why}
         if not runs:
             return self._patch_half()
-        return c.shell.ask_unsaved('update the roster and patch the game', go=self._go_on)
+        # the unsaved question first, then the game question (update_ctl.update_go: each is asked once)
+        return c.shell.ask_unsaved('update the roster and patch the game', go=lambda: c.parts['update'].over_game_changes(
+            c.parts['rosters'].open_roster(), self._go_on))
 
     def _go_on(self):
         """After the unsaved question: drop what Save first did not keep, then Update with Patch next."""

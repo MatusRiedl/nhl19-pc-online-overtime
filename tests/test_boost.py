@@ -582,3 +582,35 @@ def test_v1_folder_removal_error_is_logged_and_the_start_goes_on(sc, monkeypatch
     again = SC.SetupController(sc.ctl)                              # no exception: the app starts
     assert again.build == boost.DEFAULT and folder.is_dir()
     assert any('not removed now: in use' in m for m in sc.ctl.host.logs)
+
+
+def test_v1_folder_holding_a_user_folder_is_never_removed(sc):  # noqa: F811
+    """1.01 (a 1.00.0 report): a portable `user` folder inside boost\nightly holds saves and sign-in, so the folder
+    stays as it is, said once in the log, at every start."""
+    folder = pathlib.Path(boost.exe_path('nightly')).parent
+    (folder / 'user' / 'savedata').mkdir(parents=True, exist_ok=True)
+    (folder / PROGRAM).write_bytes(HEAD + b' the old v1 build')
+    (folder / 'user' / 'users.json').write_text('{"Users": {}}', encoding='utf-8')
+    assert boost.remove_retired() == 'kept'
+    SC.SetupController(sc.ctl)
+    assert (folder / 'user' / 'users.json').read_text(encoding='utf-8') == '{"Users": {}}' and (folder / PROGRAM).is_file()
+    assert any('holds a user folder' in m and 'kept as it is' in m for m in sc.ctl.host.logs)
+    assert not any('removed from the app folder' in m for m in sc.ctl.host.logs)
+
+
+@pytest.mark.parametrize('installed', [False, True])
+def test_a_gone_app_build_goes_to_the_chosen_build_not_a_found_shadps4(sc, installed):  # noqa: F811
+    """1.01 (a 1.00.0 report): the remembered shadPS4 was the app's v1 copy, removed in 1.00.0. Another shadPS4 on this
+    PC with its own `user` folder was taken in its place, so saves and sign-in looked gone. Now: the chosen build (here,
+    or got at Play) with the builds' data folder."""
+    portable = sc.world['emu'].parent / 'user'
+    (portable / 'custom_configs').mkdir(parents=True)
+    sc.emulator = boost.exe_path('nightly')                     # gone: its folder was removed
+    if installed:
+        boost.install(sc.build, None)                           # the sc fixture's install: the exe, no download
+    sc.setup_refresh()
+    want = boost.exe_path(sc.build) if installed else ''
+    assert sc.found['emulator'] == want and sc.found['user_dir'] == gamesetup.appdata_dir()
+    assert sc.found['user_dir'] != str(portable)
+    assert not boost.same(sc.emulator, str(sc.world['emu']))   # the found one is not remembered either
+    assert [u['npid'] for u in sc.found['users']] == ['skater']   # the account in the builds' data folder

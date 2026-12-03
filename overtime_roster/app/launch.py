@@ -19,11 +19,13 @@ import time
 
 from overtime_core import gamefiles, overlay
 
-from . import dlssfiles, emufile, gamesetup, onlinetag, selfupdate
+from . import dlssfiles, emufile, gamesetup, onlinetag, paths, selfupdate
 
 log = logging.getLogger(__name__)
 
 WINDOW_TITLE = 'NHL 19'     # the emulator's window title (docs/notes/window-title.md)
+OUTPUT = 'emulator-output.txt'      # the last game's shadPS4 stderr outside Windows (1.01, plan L6)
+OUTPUT_READ = 2 * 1024 * 1024       # read_output: at most this much from its start and as much from its end
 TITLE_FOR = 15              # seconds from the start of the process during which the title is kept
 TITLE_POLL = 0.5            # seconds between looks at the window's title
 
@@ -74,8 +76,15 @@ def start(emu_exe, game_dir, patch_file=None, running=None, popen=subprocess.Pop
     env['OVERTIME_WINDOW_TITLE'] = WINDOW_TITLE     # a fork build may show it as the whole title (none does yet)
     env.update(emufile.program(os.path.abspath(run))[1])    # an AppImage where FUSE is missing unpacks itself
     more = {} if sys.platform == 'win32' else {'start_new_session': True}   # the game outlives the app, as on Windows
-    proc = popen(command(run, game_dir, patch_file), cwd=cwd,
-                 creationflags=flags, close_fds=True, env=env, **more)
+    out = _open_output() if sys.platform != 'win32' else None
+    if out is not None:
+        more.update(stdout=None if _terminal() else subprocess.DEVNULL, stderr=out)
+    try:
+        proc = popen(command(run, game_dir, patch_file), cwd=cwd,
+                     creationflags=flags, close_fds=True, env=env, **more)
+    finally:
+        if out is not None:
+            out.close()         # the game keeps its own copy of the file
     if popen is subprocess.Popen and sys.platform == 'win32':
         full_speed(proc.pid)
         from . import gameicon      # NHL 19's icon on the emulator's window, not shadPS4's (owner 2026-11-12)
@@ -335,6 +344,54 @@ def stop_emulator(grace=10, *, processes=None, windows=None, kill=None, sleep=ti
     for pid in sorted(left):
         (kill or (_taskkill if win32 else _sigkill))(pid)
     return 'failed' if _wait_gone(left, KILL_WAIT, processes, sleep, clock) else 'killed'
+
+
+def output_path():
+    """The last game's shadPS4 stderr on Linux and macOS (1.01, plan L6): what the loader, Vulkan, the graphics driver
+    and the AppImage say, which never reaches shad_log.txt. Its stdout is the log again (spdlog's console sink: every
+    line, coloured, with no size limit), so that one is not kept."""
+    return paths.app_dir('logs', OUTPUT)
+
+
+def _open_output():
+    """A new, empty output_path() open for the emulator to write; None when it cannot be (the game starts as before,
+    its stderr where the app's goes). A new file put in place, not the old one emptied: a game the running-check
+    missed keeps writing to its own (now nameless) file instead of into the new game's."""
+    try:
+        path = output_path()
+        open(path + '.new', 'wb').close()
+        os.replace(path + '.new', path)
+        return open(path, 'ab')
+    except OSError as err:
+        log.warning('cannot keep the emulator output: %s', err)
+        return None
+
+
+def _terminal():
+    """The app runs in a terminal: shadPS4's console log stays on it (a tester's view); otherwise it goes nowhere."""
+    try:
+        return bool(sys.stdout and sys.stdout.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def read_output():
+    """The last game's emulator output as text ('' when there is none: Windows, or nothing printed). A large one is
+    read from its start and its end (OUTPUT_READ each), never whole."""
+    try:
+        with open(output_path(), 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(0)
+            if size <= 2 * OUTPUT_READ:
+                data = f.read()
+            else:
+                first = f.read(OUTPUT_READ)
+                f.seek(size - OUTPUT_READ)
+                data = first + f'\n--- {size - 2 * OUTPUT_READ} bytes left out ---\n'.encode() + f.read()
+    except OSError:
+        return ''
+    return data.decode('utf-8', errors='replace')
 
 
 def log_path(emu_exe):

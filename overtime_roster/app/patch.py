@@ -61,6 +61,49 @@ def seattle_ice(raw, schema, own, log=lambda msg: None):
     return db.to_bytes()
 
 
+def served_seattle(game_dir, schema):
+    """(ring, kit): Seattle as the applied patch's default roster has it. ring: True on its own centre ice (seattle_ice
+    at Patch), False on the custom one; kit: teams.SEATTLE_KIT_ART when its Play Now jerseys wear it (every Overtime
+    default: updated_default), else None, so a save never goes back to the blank kit. (None, None) when no default
+    roster is served. A saved or updated roster gets the same rows (install.run's seattle_ice and seattle_kit), so an
+    old save stops showing a blank ring (1.01, P2; a 1.00.0 report) and Play Now's Seattle stops wearing plain black
+    with no crest, the Creation Zone recolour of art 1000 (1.01; the owner's test 12-03, a roster 1.00.0 saved).
+    `schema`: the game's schema, or a function giving it (called only when a default is served)."""
+    raw = overlay.served_database(game_dir)
+    if raw is None:
+        return None, None
+    schema = schema() if callable(schema) else schema
+    db = tdb.Database.parse(raw, schema)
+    t = db[teams.TEAMS]
+    row = next((i for i in range(t.count) if t.get(i, 'index') == teams.SEATTLE_PLAY_NOW), None)
+    ring = None if row is None else all(t.get(row, f) == v for f, v in teams.CENTER_ICE_OWN.items())
+    j = db[schema.by_name(teams.STOCK_JERSEYS).short]
+    worn = {j.get(i, 'teamartid') for i in range(j.count) if j.get(i, 'teamid') == teams.SEATTLE_PLAY_NOW}
+    return ring, (teams.SEATTLE_KIT_ART if worn == {teams.SEATTLE_KIT_ART} else None)
+
+
+def served_ring(game_dir, schema):
+    """Seattle's centre ice as the applied patch's default roster has it: served_seattle's ring."""
+    return served_seattle(game_dir, schema)[0]
+
+
+def ring_after(served, cache_dir=None, game_dir=None):
+    """served_ring for the Patch about to run with the switches `served` (the Patch tab's one press saves the updated
+    roster first, before that Patch serves its default): seattle_ice's `own` for it, or None when that Patch serves no
+    default roster (the roster switch off) or leaves the rows alone (SEATTLE_CENTER_ICE off)."""
+    if not SEATTLE_CENTER_ICE or not served.get('roster'):
+        return None
+    return ring_served(served, cache_dir, game_dir)
+
+
+def kit_after(served):
+    """served_seattle's kit for the Patch about to run with the switches `served` (the one press, as ring_after):
+    teams.SEATTLE_KIT_ART when it serves a default roster, since every default it can serve has it (updated_default
+    puts it on since 0.1.0; the kept one is rebuilt against the shipped one, which has it too), else None (no default
+    served: the save's rows are left)."""
+    return teams.SEATTLE_KIT_ART if served.get('roster') else None
+
+
 def ring_served(want, cache_dir=None, game_dir=None):
     """The art the one click serves with the switches `want` draws Seattle's centre ice: the pack that wins
     teams.SEATTLE_ICE_FILE (the last one holding it, art_pack_paths order) is looks.zip, which has NHL 27's Kraken
@@ -556,7 +599,10 @@ def served_portraits(game_dir, cache_dir=None, serving=None):
     records = ((overlay.status(game_dir).get('layers') or {}).get('art') or {}).get('packs') or ()
     served = {p.get('name') for p in records}       # the packs' own names ('photos'), not their file names
     files, people = set(), []
+    people_here = any(os.path.isfile(os.path.join(f, PEOPLE_PACK)) for f in art_places(cache_dir))
     for name in (PHOTOS_PACK, PEOPLE_PACK):
+        if name == PHOTOS_PACK and serving is not None and people_here:
+            continue    # the coming Patch leaves photos.zip out while people.zip is here (art_pack_paths, 1.01 P9 review)
         path = next((p for p in (os.path.join(f, name) for f in art_places(cache_dir)) if os.path.isfile(p)), None)
         try:
             pack = art.listing(path) if path else None

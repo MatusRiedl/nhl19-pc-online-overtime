@@ -282,7 +282,16 @@ def no_console(frozen=None, system=None, stream=None):
         return True
 
 
-def run_browser(host, api, port=0, open_browser=True, ready=None, quit=None):
+def browser_because(why):
+    """Why the app opens in the browser, where a player finds it: start.log (the windowed exe has no console; players
+    send that file), in a start of its own when the window's never began, and the console of a source run. run_browser
+    shows it in its box too (1.01, S2)."""
+    print(f'Opening the app in your browser instead: {why}', file=sys.stderr)
+    startlog.begin_once(VERSION)
+    startlog.note(f'browser: {why}')
+
+
+def run_browser(host, api, port=0, open_browser=True, ready=None, quit=None, why=None):
     from .server import AppServer
     startup.close_splash()
     server = AppServer(api, host, port)
@@ -299,7 +308,8 @@ def run_browser(host, api, port=0, open_browser=True, ready=None, quit=None):
     if HEADLESS or (no_console() and webview2.can_box()):
         server.serve_background()
         webview2.message(APP_NAME, f'{APP_NAME} is open in your browser:\n{url}\n\n'
-                                   'Keep this box open while you use it. Press OK to close the app.', info=True)
+                                   + (f'Why not a window of its own: {why}\n\n' if why else '')
+                                   + 'Keep this box open while you use it. Press OK to close the app.', info=True)
         server.shutdown()
         server.server_close()
         return 0
@@ -443,7 +453,7 @@ def run_window(host, api, quit=None, ctl=None):
                   debug=os.environ.get('OVERTIME_DEVTOOLS') == '1', icon=window_icon())
     if dog.outcome == 'browser':
         host.remove_transport(send)
-        return run_browser(host, api, quit=quit)
+        return run_browser(host, api, quit=quit, why=dog.reason)
     return 0
 
 
@@ -490,23 +500,22 @@ def main(browser=False, port=0, open_browser=True, game_dir=None, save_dir=None)
     quit = Quit()
     if getattr(sys, 'frozen', False):       # the exe looks for a newer exe; source runs don't
         start_update_ticks(host, quit, controller)
-    if not browser and not have_pywebview():
-        print('pywebview is not installed: opening the app in your browser instead '
-              '(install it with "pip install pywebview" for a window of its own).', file=sys.stderr)
-        browser = True
-    if not browser and not webview2.available():
-        print('Microsoft Edge WebView2 Runtime is not installed: opening the app in your browser instead '
-              f'(get it at {webview2.DOWNLOAD} for a window of its own).', file=sys.stderr)
-        browser = True
-    if browser:
-        return run_browser(host, api, port, open_browser, quit=quit)
+    why = None
+    if not browser:
+        why = ('pywebview is not installed (install it with "pip install pywebview" for a window of its own)'
+               if not have_pywebview() else webview2.why_not())
+    if browser or why:
+        if why:
+            browser_because(why)
+        return run_browser(host, api, port, open_browser, quit=quit, why=why)
     try:
         return run_window(host, api, quit=quit, ctl=controller)
     except Exception as err:  # noqa: BLE001 (a broken WebView2: the browser still works)
         from ..app import jobs
         jobs.log_unexpected(err)
-        print(f'The window could not start ({err}): opening the app in your browser instead.', file=sys.stderr)
-        return run_browser(host, api, port, open_browser, quit=quit)
+        why = f'the window could not start ({err})'
+        browser_because(why)
+        return run_browser(host, api, port, open_browser, quit=quit, why=why)
 
 
 # --- the exe's own switches -------------------------------------------------------------------------
@@ -556,7 +565,8 @@ def selftest():
         ok = os.path.isfile(path)
         bad += not ok
         lines.append(f'{"ok  " if ok else "FAIL"}  file {_short(path)}')
-    lines.append(f'info  icon {"present" if os.path.isfile(ICON) else "missing"}; WebView2 {webview2.available()}')
+    lines.append(f'info  icon {"present" if os.path.isfile(ICON) else "missing"}; '
+                 f'window: {webview2.why_not() or "can be drawn"}')
     try:    # the server's certificate is checked against Mozilla's list too: a PC without the newest roots (2026-11-03)
         from overtime_core import net
         ok = net.certifi_loaded() or not getattr(sys, 'frozen', False)

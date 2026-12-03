@@ -66,7 +66,7 @@ def load(path=None):
     if not isinstance(data, dict) or data.get('version') != VERSION or not isinstance(data.get('players'), dict):
         return empty()
     data['players'] = {k: e for k, e in data['players'].items()
-                       if isinstance(e, dict) and isinstance(e.get('id'), dict)}
+                       if isinstance(e, dict) and isinstance(e.get('id'), dict) and not _retire(e)}
     kept = data.get('lines')
     data['lines'] = {k: e for k, e in (kept.items() if isinstance(kept, dict) else ())
                      if isinstance(e, dict) and isinstance(e.get('slots'), dict) and isinstance(e.get('letters'), list)}
@@ -80,6 +80,22 @@ def load(path=None):
         if league['slot'] == k and k in LM.SLOTS and league['name'] and league['clubs']:
             data[LEAGUES][k] = league
     return data
+
+
+def _retire(e):
+    """Drop a 1.00 card's c_overall / c_potential (labels.RETIRED_RATINGS: the game reads neither, the card no longer
+    writes them), so it is neither listed nor put back as an edit. True when that leaves the player with nothing kept."""
+    card = e.get('card')
+    rated = card.get('ratings') if isinstance(card, dict) else None
+    if not isinstance(rated, dict) or not any(f in rated for f in L.RETIRED_RATINGS):
+        return False
+    for f in L.RETIRED_RATINGS:
+        rated.pop(f, None)
+    if not rated:
+        del card['ratings']
+    if not card:
+        del e['card']
+    return not e.get(NEW) and not any(e.get(part) for part in PARTS)
 
 
 def count(data):
@@ -632,6 +648,7 @@ def _put(s, clock, pi, part, value, model_of, fold):
     _, b = s.bio(pi)
     who = s.name(b)
     if part == 'card':
+        pos0 = b['position']           # an old potential by the names of the position he had
         typed = dict(value)
         changes, problems = RC.check(s, clock, pi, typed)
         refused = [p['text'] for p in problems]
@@ -652,7 +669,9 @@ def _put(s, clock, pi, part, value, model_of, fold):
                 if k.startswith('ratings.'):
                     ch.details.append((f'My edits: {who}: {L.rating_label(k[len("ratings."):]).lower()}', old, new))
                 else:
-                    ch.details.append((f'My edits: {who}: {RC.WORDS[k]}', RC.shown(k, old), RC.shown(k, new)))
+                    pos = s.bio(pi)[1]['position']
+                    ch.details.append((f'My edits: {who}: {RC.WORDS[k]}', RC.shown(k, old, pos0),
+                                       RC.shown(k, new, pos)))
             fold(ch)
         return bool(changes) or not problems, refused
     if part == 'face':

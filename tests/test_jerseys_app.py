@@ -604,3 +604,96 @@ def test_sketch_and_worn_keys(tab):
     assert view(c)['jerseys'][0]['sketch']['now'] == before                     # Now stays
     assert part.team_colour(0, J.hx(T[0])) == {'ok': True}                     # Back to the roster's colour
     assert not view(c)['touched']
+
+
+@pytest.mark.game
+def test_a_colour_change_can_leave_pieces_out(tab):
+    """1.01, P6 (a 1.00.0 report: "apply a colour and the helmet and chin strap and gloves all go to that solid colour"):
+    the gear rows are kept per piece, so a colour row's change covers the pieces left on under Worn on. Apply
+    recolours only those; the figures, the legend and the jersey cards paint the others as they are."""
+    c, part, run, _waiting = tab
+    s = c.session
+    row = next(r for r in view(c)['palette'] if {'Helmet', 'Gloves'} <= set(r['pieces']))
+    first, shades = row['from'], set(shades_of(row))
+    assert part.pieces(first, ['Helmet']) == {'error': J.PICK_FIRST}      # nothing to narrow before a colour is picked
+    assert part.recolour({first: '123456'}) == {'ok': True}
+    assert part.pieces(first, []) == {'error': J.ONE_PIECE}
+    assert part.pieces(first, ['Skates']) == {'error': J.NOT_A_PIECE}
+    assert part.pieces(first, ['Helmet']) == {'ok': True}
+    v = view(c)
+    row = next(r for r in v['palette'] if r['from'] == first)
+    assert row['changed'] and row['to'] == '123456' and row['only'] == ['Helmet'] and row['parts'] == ['helmet']
+    pieces = {p['name']: {x['hex'] for x in p['colours']} for p in v['pieces']}
+    assert '123456' in pieces['Helmet'] and '123456' not in pieces['Gloves']
+    for j in v['jerseys']:                          # the jersey cards' gloves keep the roster's colour
+        gloves = next((p for p in j['pieces'] if p['name'] == 'Gloves'), None)
+        assert gloves is None or '123456' not in gloves['colours']
+    assert part.describe(TEAM).endswith('(helmet only)')
+    assert part.pieces(first, row['pieces']) == {'ok': True}           # every piece on again: the whole row
+    assert next(r for r in view(c)['palette'] if r['from'] == first)['only'] is None
+    assert part.pieces(first, ['Helmet']) == {'ok': True}
+    assert part.apply() == {'ok': True} and len(s.history) == 1
+    assert any(new.endswith('(Helmet only)') for _w, _o, new in s.history[0].details)
+    have = part.gear(TEAM)['pieces']
+    assert 0x123456 in dict(have[7]) and not shades & set(dict(have[7]))          # the helmet rows: changed
+    assert 0x123456 not in dict(have[4]) and shades & set(dict(have[4]))          # the gloves rows: as they were
+    assert part.take_back() == {'ok': True} and not s.history
+    assert part.recolour({first: '123456'}) == {'ok': True} and part.pieces(first, ['Gloves']) == {'ok': True}
+    assert part.recolour({first: first}) == {'ok': True}                # Back takes the pieces back too
+    assert not part.dirty(TEAM) and not part.draft(TEAM).get('only')
+
+
+@pytest.mark.game
+def test_left_out_pieces_go_with_their_colour_change(tab):
+    """P6 review: the pieces a change leaves out belong to that change. Another team's gear starts again; a colour whose
+    change ends (its team colour back, the draft kept by another change) forgets them, so it comes back as the whole
+    row; names that are not text and a colour that is not on the gear are refused in words."""
+    c, part, run, _waiting = tab
+    row = next(r for r in view(c)['palette'] if {'Helmet', 'Gloves'} <= set(r['pieces']))
+    first = row['from']
+    assert part.pieces(first, [['Helmet']]) == {'error': J.NOT_A_PIECE}
+    here = {h for r in view(c)['palette'] for h in shades_of(r)}
+    stranger = next(x for x in range(0x010203, 0x010303) if x not in here)
+    assert part.recolour({first: '123456'}) == {'ok': True}
+    assert part.pieces(J.hx(stranger), ['Helmet']) == {'error': J.NOT_HERE}
+    assert part.pieces(first, ['Helmet']) == {'ok': True} and part.only(TEAM)
+    assert part.copy(0) == {'ok': True} and not part.draft(TEAM)['only']       # another team's gear: start again
+    theirs = next(r for r in view(c)['palette'] if {'Helmet', 'Gloves'} <= set(r['pieces']))
+    assert part.recolour({theirs['from']: '123456'}) == {'ok': True}
+    assert next(r for r in view(c)['palette'] if r['from'] == theirs['from'])['only'] is None
+    assert part.pieces(theirs['from'], ['Gloves']) == {'ok': True}
+    assert part.copy(None) == {'ok': True} and not part.dirty(TEAM) and not part.held
+    k, old, _cs = follower(c, TEAM)
+    assert part.team_colour(k, '#1E40AF') == {'ok': True}
+    v = view(c)
+    r = next(x for x in v['palette'] if x['follows'] and len(x['pieces']) > 1)
+    other = next(x for x in v['palette'] if not x['follows'])
+    assert part.recolour({other['from']: 'ABCDEF'}) == {'ok': True}       # keeps the draft when the follow ends
+    assert part.pieces(r['from'], r['pieces'][:1]) == {'ok': True}
+    assert next(x for x in view(c)['palette'] if x['from'] == r['from'])['only'] == r['pieces'][:1]
+    assert part.team_colour(k, J.hx(old)) == {'ok': True}
+    assert part.held and not part.draft(TEAM)['only']
+    assert part.team_colour(k, '#1E40AF') == {'ok': True}
+    assert next(x for x in view(c)['palette'] if x['from'] == r['from'])['only'] is None
+
+
+@pytest.mark.game
+def test_a_raise_midway_through_apply_leaves_the_roster_as_it_was(tab, monkeypatch):
+    """1.01 closing check: gear Apply recolours piece by piece; a raise after a piece was written (an IndexError, which
+    session.edit did not take back) left those pieces changed, with no change on the Undo list to take them back."""
+    c, part, run, _waiting = tab
+    s = c.session
+    before, history = s.db.digest(), len(s.history)
+    first = view(c)['palette'][0]['from']
+    assert part.recolour({first: '123456'}) == {'ok': True}
+    real, raised = EQ.recolour, []
+
+    def recolour(*a, **k):
+        if s.db.digest() != before:          # an earlier piece is written already
+            raised.append(True)
+            raise IndexError('row out of range')
+        return real(*a, **k)
+    monkeypatch.setattr(EQ, 'recolour', recolour)
+    out = part.apply()
+    assert raised and 'error' in out
+    assert s.db.digest() == before and len(s.history) == history

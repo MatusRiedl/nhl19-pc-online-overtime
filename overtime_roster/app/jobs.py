@@ -10,6 +10,7 @@ from . import paths
 LOG_MAX = 2 << 20   # bytes: a longer error.log is moved to error.old.log first
 _context = None     # () -> [(label, value, is_folder)]: what the Controller adds to every error-log block
 _log_lock = threading.Lock()    # two jobs failing at once: one rotates error.log, each block is written whole
+_app_lock = threading.Lock()    # the Details log on disk (app_log)
 
 
 def set_context(fn):
@@ -35,16 +36,33 @@ def log_block(err, step=''):
     lines.append(''.join(traceback.format_exception(type(err), err, err.__traceback__)).rstrip())
     path = paths.app_dir('logs', 'error.log')
     with _log_lock:
-        try:
-            if os.path.getsize(path) > LOG_MAX:     # the older half goes to error.old.log
-                os.replace(path, path[:-4] + '.old.log')
-        except OSError:
-            pass
-        try:
-            with open(path, 'a', encoding='utf-8') as f:
-                f.write('\n'.join(lines) + '\n\n')
-        except OSError:
-            pass
+        _append(path, '\n'.join(lines) + '\n\n')
+    return path
+
+
+def _append(path, text):
+    """Add text to a log file; one past LOG_MAX is moved to <name>.old.log first (the older half). Never raises."""
+    try:
+        if os.path.getsize(path) > LOG_MAX:
+            os.replace(path, path[:-4] + '.old.log')
+    except OSError:
+        pass
+    try:
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(text)
+    except OSError:
+        pass
+
+
+def app_log(lines, start=False):
+    """The Details log on disk too (1.01, plan C2): logs/app.log, rotated like error.log, so the Logs window and a
+    report still have it after the app restarts. `start` writes a line with the date and version first."""
+    path = paths.app_dir('logs', 'app.log')
+    head = [f'--- {APP_NAME} {VERSION} started {datetime.datetime.now():%Y-%m-%d %H:%M:%S}'] if start else []
+    text = ''.join(line + '\n' for line in head + list(lines))
+    if text:
+        with _app_lock:
+            _append(path, text)
     return path
 
 

@@ -2,6 +2,86 @@
 
 What changed in each version, for players.
 
+## 1.01.0 (2026-12-03)
+
+Fixes from your reports, crash reports that reach us by themselves, and every log in one place. Windows only for now:
+the Linux AppImage and the Mac dmg stay 1.00.0 (see Known limits).
+
+### New
+
+- **Crash reports reach us.** When NHL 19 crashes, after Play or after a lobby game, Overtime sends the game's log (a
+  long one cut to its first 3,000 and last 20,000 lines), the app and emulator versions, the emulator's file hash, the
+  CPU, the Cross-CPU check, your ShadNet account number and, after a lobby game, the match id to the Overtime server.
+  The Help bar then says what happened and gives the report id to post in Discord. Your folder path, user and computer
+  names, Online ID, e-mail and IP addresses are taken out first, and never a password. The server keeps a report for 30
+  days at most. The first start after the update says so once, with a Turn off button; turn it off any time in
+  Multiplayer > Advanced > Reports. If you said No to reports before, it stays No.
+- **Logs button**, beside Join our Discord: the last games' logs (your PC keeps the newest 10, 50 MB at most),
+  Overtime's own logs, NHL 19's emulator settings, the Patch state and this PC's details in one list. Send to Overtime
+  (you get a report id), Save as one zip (to Downloads, for Discord or GitHub), Open folder, Copy summary.
+- **Potential you can edit.** Roster: Potential is now the game's own growth tier in words (Franchise, Elite, Top 6 F
+  ...). You can edit it, and a tier you lower stays through updates. The "Overall (stored)" and "Potential" boxes the
+  game never read are gone.
+- **Gear colour on some pieces only.** Jerseys & Gear: a new gear colour can go on some pieces only (the helmet keeps
+  black, the gloves go orange).
+
+### Changed
+
+- **Patch says how much it writes.** The bar no longer reaches 99 % while gigabytes are still to be written, and the
+  count says how much there is in all ("Patched 8.00 of 26.0 GB"). Patch checks the free space on both drives before it
+  makes the jerseys and says what is missing. With every jersey pack on, a first Patch counts about 26 GB written (the
+  jerseys once as they are made, again in the team art) and keeps about 20 GB on the disk (estimated from the file
+  sizes). The "about 6 GB" in 0.30's notes was wrong.
+- **Multiplayer, different rosters:** when you and your friend searched on different rosters, the note now says whose
+  roster the match plays and how to get it (back out of Online Versus, open it again, press PLAY). It used to say
+  "press Update".
+- **Multiplayer, lag:** after a match with 200 ms ping or more, one line says so and that a VPN on either PC adds lag.
+- **A failed name lookup is named.** Multiplayer and Setup say "could not look up the Overtime server's name" (DNS)
+  instead of "did not answer", with what to try.
+- **Pads:** Setup and Play say when NHL 19 played your pad as another user (1001 or higher), as a virtual pad (Steam
+  Input, DS4Windows), or one pad on both USB and Bluetooth.
+- When the app opens in the browser instead of its window, it says why (WebView2 or .NET missing or too old).
+
+### Fixed
+
+- **Seattle in plain black in a custom roster.** Play Now's Seattle wore plain black with no crest, on a blank centre
+  ice, when NHL 19 played a custom roster that Overtime saved from the game's own roster. The official roster
+  (Overtime's online roster) was right. Saving that roster with 1.01 gives it the Kraken kit and centre ice: see How to
+  get it.
+- **Game moves are kept.** Save, Update and Patch with the roster update ask before writing over a roster NHL 19
+  changed since you opened it (trades and signings made in the game): Bring in game moves, Save over it (Save) or
+  Update over it (Update and Patch), or Go back.
+- Nothing was sent after a game started with Play NHL 19: crash reports went out after lobby games only.
+- Removing the retired Overtime Native v1 build keeps a folder that holds saves or a sign-in. A remembered build that
+  is gone plays on the one picked on the Boost card.
+- Patch with the roster update gave the players who got a new photo in that run their photo in Play Now only; the
+  saved roster had the generic face until the next Patch. A player you make keeps his photo the same way.
+- Setup: the game PKG again over a game already there is refused, and the message names the update PKG to install.
+- Patch: a game folder holding a copy of Overtime's patch files no longer stops the league layer. Another mod's salary
+  table skips only the money table, with a warning.
+- Multiplayer > Advanced: the server field is readable in a narrow window.
+- Server side, no update needed (live since 2026-12-03): the Threes circuit no longer stops after its roster check.
+
+### How to get it
+
+- The app updates itself on Windows. 1.01 and 1.00.0 players play each other online as before.
+- **Seattle's Kraken kit in your custom roster:** open Overtime 1.01 and press Patch again with the roster update
+  ("Update this roster"), or Save the roster in Roster. Then in NHL 19 pick it under Customize > Active Rosters. A
+  roster you do not save again keeps the plain black kit: Overtime never changes a saved roster by itself.
+- No Patch is needed for the rest.
+
+### Known limits
+
+- **Windows only.** The Linux AppImage and the Mac dmg stay 1.00.0 and are attached unchanged. The black screen at
+  start on Linux and Steam Deck has a cause (an emulator bug, fixed upstream in shadPS4 #5783); the fix comes in a
+  later version, once it has been tested on Linux.
+- Utah in a custom roster saved from the game's own roster still lists Arizona's Coyotes throwback jerseys, the same
+  way Seattle had the black kit. Overtime default and the online roster are right.
+- The Threes circuit fix is live, but no Threes circuit game has been played on it yet.
+- The Franchise sim crash some of you reported has no known cause yet. After the next crash the report reaches us by
+  itself (or press Send to Overtime in the Logs window); tell us which Franchise mode, whether the career began
+  before 1.00.0, and which roster.
+
 ## 1.00.0 (2026-11-27)
 
 The first full release.

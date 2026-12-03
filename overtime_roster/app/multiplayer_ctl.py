@@ -28,7 +28,7 @@ import webbrowser
 from overtime_core import history as H, overlay, rules as RU, xmlpatch
 
 from .. import VERSION, hud
-from . import (boost, crashreport as CR, crossplay, emusettings, firstrun, gamesetup, history_view as HV, hostroster, jobs, keypress, launch,
+from . import (boost, crashreport as CR, crossplay, emusettings, firstrun, gamelogs, gamesetup, history_view as HV, hostroster, jobs, keypress, launch,
                lobby_client as LC, matchsetup, onlineemu, onlinetag, patch_ctl, paths, shadnet)
 from .registry import Part
 
@@ -42,9 +42,13 @@ HOOK_SECONDS = 1800     # the hook the launch bakes works this long (the jump ha
 BOOT_WAIT = 60          # seconds from start to the first title press (docs/notes/zero-press.md)
 TITLE_GAP = 20          # seconds between the two title presses
 WATCH_POLL = 2.0
+APP_STOP_WINDOW = 120.0  # a Play game's end this soon after the app stopped NHL 19 for a lobby is that stop, not a game end
 UNHOOK_WAIT = 900.0     # seconds the hook's removal waits for a job writing the overlay (a Patch after the match)
 LINK_POLL = 2.0         # seconds between link asks for a game started from Play (watch_open_link)
 LINK_STALE = 10.0       # ... figures older than this are an ended match's: no readout
+LAG_POLL = 10.0         # ... and with no corner readout (off, or Linux/macOS): the lag line's figures only, 1.01 O2
+LAG_PING = 200          # ms: the lag line's floor, NHL 19's NETWORK_STATISTIC_YELLOW_PING_TIMES (hud/anim.py PING_YELLOW;
+                        # the corner readout draws it 'bad'), 1.01 O2
 WANT_ASKS, WANT_GAP = 4, 15  # after a game: how often the server is asked for an early end, seconds apart
 READY_SETTLE = 3        # seconds from the app seeing stage 'setup' to the READY press (the screen draws first; a READY
                         # the second title press already gave shows up as 'searching' by then: CHAT_POLL < READY_SETTLE)
@@ -64,12 +68,25 @@ LOCAL = ('127.0.0.1', 'localhost', '::1')
 DOWN_TEXT = 'The lobby service did not answer. Check your internet, then press Check again.'
 CERT_TEXT = ("This PC could not check the server's certificate. Update Windows, then press Check again. If it stays, "
              'send us the error log.')
+# 1.01 O3: a name lookup that failed (DNS) said only "did not answer"; the poller asks again every few seconds
+DNS_TEXT = ("This PC could not look up the Overtime server's name (DNS), so nothing reached it. The app tries again "
+            'every few seconds. If it stays: restart the router, or set another DNS server on this PC (1.1.1.1 or '
+            '8.8.8.8).')
 SIGNIN_MISSING = ('shadPS4 has no ShadNet sign-in for NHL 19. Sign in to ShadNet on the Multiplayer tab (with shadPS4 '
                   'and its launcher closed), then Ready again.')
 EXPECTED = (LC.LobbyError, gamesetup.SetupError, launch.LaunchError, overlay.PatchError, matchsetup.MatchSetupError,
             onlineemu.OnlineEmuError)
 CAPS = ('match_setup',      # 0.80: this app makes a match-only setup at Ready (docs/notes/lobby.md "Match recipe")
         'amd_math')         # 0.80.1: on an Intel PC that setup turns on shadPS4's AMD math (matchsetup.AMD_MATH_KEY)
+
+
+def output_files():
+    """{launch.OUTPUT: text} of the last game's emulator output for a report (Linux and macOS, plan L6), else None."""
+    text = launch.read_output()
+    return {launch.OUTPUT: text} if text.strip() else None
+
+
+UNREAD = object()   # first_run's output not read yet (None: read, and the game printed nothing; 1.01 cross-row review)
 
 
 def caps():
@@ -141,7 +158,8 @@ class MultiplayerCtl(Part):
              'mp_review_open': 'review_open', 'mp_review_close': 'review_close', 'mp_set_hidden': 'set_hidden',
              'mp_set_hud': 'set_hud', 'mp_set_link': 'set_link', 'mp_say': 'say', 'mp_shadnet_signin': 'shadnet_signin',
              'mp_shadnet_register': 'shadnet_register', 'mp_shadnet_create': 'shadnet_create',
-             'mp_set_reports': 'set_reports', 'mp_send_report': 'send_report', 'mp_create_chel': 'create_chel',
+             'mp_set_reports': 'set_reports', 'mp_reports_seen': 'notice_seen', 'mp_send_report': 'send_report',
+             'mp_create_chel': 'create_chel',
              'mp_side': 'set_side', 'mp_start': 'start_countdown', 'mp_dismiss_closed': 'dismiss_closed'}
     TAB = 'multiplayer'
 
@@ -160,12 +178,15 @@ class MultiplayerCtl(Part):
         self.press_title = prefs.get('press', True) is not False
         self.show_hud = prefs.get('hud', True) is not False     # the card and the chat over the game
         self.show_link = prefs.get('link', True) is not False   # the connection readout in the game's corner
-        self.reports = prefs.get('reports') is True             # opted in: crash and early-end reports are sent
+        self.reports = prefs.get('reports') is True             # the player's answer: crash and early-end reports, yes or no
         self.reports_asked = prefs.get('reports_asked') is True  # the one-time question has been answered
+        self.reports_seen = prefs.get('reports_seen') is True    # 1.01: the notice that reports are on was shown (reports_on)
         self.report = {'busy': False, 'note': '', 'error': ''}  # the last report (manual, or automatic when it went)
         self.hud = None
         self.link_shown = False     # the corner readout got figures (it gets None once the game stops running)
         self.open_link = None       # the thread showing the readout for a game started from Play (no lobby), 0.90.2
+        self.open_link_proc = None  # the game it watches (1.01 O2: a watch whose game ended gives way to the next)
+        self.peak_ping = 0          # the worst ping of the last game's match (1.01 O2: the lag line), 0 for none yet
         self.chat_mark = {}         # (code, token) -> the newest chat number already shown
         self.url_override = str(prefs.get('url') or '')
         self.logged = {'npid': '', 'account': None, 'why': ''}   # what shadPS4's log said at the last look
@@ -201,6 +222,7 @@ class MultiplayerCtl(Part):
         self.press = keypress.press
         self.sleep = time.sleep
         self.now = time.time
+        self.app_stopped = -APP_STOP_WINDOW     # when the app last stopped NHL 19 for a lobby (_restart_for_hook)
         self.running = overlay.emulator_running
         self.stop_emulator = launch.stop_emulator
         self.make_hud = lambda: hud.Hud(hud.emulator_rect, on_hotkey=self._hotkey, hotkeys=hud.PHRASE_KEYS)
@@ -231,7 +253,8 @@ class MultiplayerCtl(Part):
         self.ctl.remember(multiplayer={'name': self.name, 'ext': self.typed_ext, 'press': self.press_title,
                                        'url': self.url_override, 'hud': self.show_hud,
                                        'link': self.show_link, 'shadnet': self.checked,
-                                       'reports': self.reports, 'reports_asked': self.reports_asked})
+                                       'reports': self.reports, 'reports_asked': self.reports_asked,
+                                       'reports_seen': self.reports_seen})
 
     def set_name(self, name):
         name = ' '.join(str(name or '').split())[:NAME_MAX]
@@ -266,7 +289,7 @@ class MultiplayerCtl(Part):
         try:
             account = self.sn_login(npid, password)
         except shadnet.ShadNetDown as err:
-            self.ctl.host.log(f'Multiplayer: ShadNet check of {npid} got no usable answer ({err}); saved unchecked.')
+            self.ctl.host.log(f"Multiplayer: ShadNet check of npid='{npid}' got no usable answer ({err}); saved unchecked.")
         except shadnet.ShadNetError as err:
             if not (new and err.code == 8):
                 return self._fail(str(err))
@@ -302,7 +325,8 @@ class MultiplayerCtl(Part):
                                    **{'from': 'shadnet'})
             else:
                 self.logged = dict(self.logged, npid=npid, account=None, state='stale', why=why)
-        self.ctl.host.log(f'Multiplayer: ShadNet sign-in set to {npid}' + (f' (account {account}).' if account else '.'))
+        # npid='...' as shadPS4 logs it: the scrub takes it out of a Logs send even after the ID changed (1.01 round D)
+        self.ctl.host.log(f"Multiplayer: ShadNet sign-in set to npid='{npid}'" + (f' (account {account}).' if account else '.'))
         self.refresh()
         return {'ok': True, 'npid': npid, 'account': account}
 
@@ -323,7 +347,7 @@ class MultiplayerCtl(Part):
             return self._fail(f'{err} Or make the account on the ShadNet site.')
         except shadnet.ShadNetError as err:
             return self._fail(str(err))
-        self.ctl.host.log(f'Multiplayer: made ShadNet account {npid}.')
+        self.ctl.host.log(f"Multiplayer: made ShadNet account npid='{npid}'.")
         out = self.shadnet_signin(npid, password, new=True)
         if not out.get('ok'):
             return dict(out, created=True, error=f'Account {npid} made. ' + out.get('error', ''))
@@ -491,7 +515,8 @@ class MultiplayerCtl(Part):
         with self.mlock:
             self.service_down = down
             if down:
-                self.error = CERT_TEXT if getattr(err, 'certificate', False) else DOWN_TEXT
+                self.error = (CERT_TEXT if getattr(err, 'certificate', False) else
+                              DNS_TEXT if getattr(err, 'name', False) else DOWN_TEXT)
                 log = err is not None and str(err) != self.down_logged
                 if log:
                     self.down_logged = str(err)
@@ -1136,20 +1161,47 @@ class MultiplayerCtl(Part):
         """A game started from Play, not from a lobby (0.90.2, owner 2026-11-11): while it runs, the corner readout
         (ping, loss) of a match the game found itself, from the server's copy of the game's own link reports
         (POST /api/lobbies/link). Nothing shows outside a match: the server has no figures then. A lobby's own
-        readout takes over while I am in one."""
+        readout takes over while I am in one. 1.01 O2: the same figures feed the lag line, so it also runs with the
+        readout off and where the corner cannot show (Linux, macOS), asking every LAG_POLL then. A watch still asleep
+        after its game ended (up to LAG_POLL) gives way: the new game gets its own, and the old one stops unseen."""
         with self.mlock:
-            if not (self.show_link and self.hud_ok()) or (self.open_link is not None and self.open_link.is_alive()):
+            old = self.open_link
+            if old is not None and old.is_alive() and self.open_link_proc is not None \
+                    and self.open_link_proc.poll() is None:
                 return
-            self.open_link = threading.Thread(target=self._open_link_loop, args=(proc,), daemon=True, name='mp-link')
+            replacing = old is not None and old.is_alive()
+            self.open_link = threading.Thread(target=self._open_link_loop, args=(proc, replacing), daemon=True,
+                                              name='mp-link')
+            self.open_link_proc = proc
             thread = self.open_link
+        self._new_game_link()
         thread.start()
 
-    def _open_link_loop(self, proc):
-        shown = False
-        while proc.poll() is None:
-            self.sleep(LINK_POLL)
+    def _new_game_link(self):
+        """A game starts: the lag line waits for its own match's figures."""
+        with self.mlock:
+            self.peak_ping = 0
+
+    def _note_link(self, link):
+        """Keep the worst ping of this game's match (the server's copy of the game's own link reports)."""
+        ping = link.get('ping') if isinstance(link, dict) else None
+        if isinstance(link, dict) and float(link.get('age') or 0) > LINK_STALE:
+            return                  # an earlier match's last figures (the server keeps them a while)
+        if isinstance(ping, (int, float)) and not isinstance(ping, bool) and ping > 0:
             with self.mlock:
-                mine = self.show_link and not self.code      # a lobby's poll shows its own figures
+                self.peak_ping = max(self.peak_ping, int(ping))
+
+    def _open_link_loop(self, proc, replacing=False):
+        shown = replacing           # an older watch may have left its game's figures in the corner: the first None hides
+        while proc.poll() is None:
+            with self.mlock:
+                readout = self.show_link and self.hud_ok()
+            self.sleep(LINK_POLL if readout else LAG_POLL)
+            with self.mlock:
+                if self.open_link is not None and self.open_link is not threading.current_thread():
+                    return          # a newer game's watch took over while this one slept: its corner, its figures
+                readout = self.show_link and self.hud_ok()
+                mine = not self.code                         # a lobby's poll shows (and notes) its own figures
             ext = self.ext()[0] if mine else None
             link = None
             if ext:
@@ -1159,9 +1211,10 @@ class MultiplayerCtl(Part):
                     link = None
             if isinstance(link, dict) and float(link.get('age') or 0) > LINK_STALE:
                 link = None         # an earlier match's last figures (the server keeps them a while): back in the menus
-            if link is not None or (shown and mine):
+            self._note_link(link)
+            if readout and (link is not None or (shown and mine)):
                 self._hud_call('link', link)
-            shown = link is not None
+            shown = readout and link is not None    # turned off mid-game: set_link already hid the corner
         if shown:
             self._hud_call('link', None, force=True)
 
@@ -1372,11 +1425,13 @@ class MultiplayerCtl(Part):
             return
         try:
             lobby = self.client().state(code, token)
-        except LC.LobbyDown:
+        except LC.LobbyDown as err:
             with self.mlock:
                 self.down += 1
-                if self.down >= 2:
-                    self.error = 'The lobby service did not answer. Still trying.'
+                if self.down >= 2:          # 1.01 O3: certificate and DNS named here too, as in the list's _server_down
+                    self.error = (CERT_TEXT if getattr(err, 'certificate', False) else
+                                  DNS_TEXT if getattr(err, 'name', False) else
+                                  'The lobby service did not answer. Still trying.')
             self._changed()
             return
         except LC.LobbyRefused as err:
@@ -1416,6 +1471,7 @@ class MultiplayerCtl(Part):
                     # again, so closing NHL 19 later does not start it once more
                     self.launched_for = key
                     start = not (self.job and self.job.is_alive())
+                    self.peak_ping = 0      # 1.01 O2: a Next round in the open game is a new match for the lag line
             else:
                 self.launched_for = None
                 if self.game and self.game.get('phase') in ('failed', 'ended', 'rematch'):
@@ -1424,6 +1480,7 @@ class MultiplayerCtl(Part):
         for line in news:
             self._hud_call('chat', line['name'], line['text'])
         if link is not False:
+            self._note_link(link)
             self._hud_call('link', link)
         if start:
             self._start_job()
@@ -1480,6 +1537,7 @@ class MultiplayerCtl(Part):
     def _start_job(self):
         if not self.threads:
             return
+        self._new_game_link()
         with self.mlock:
             self.game = {'phase': 'hook', 'note': '', 'manual': False}
             self.job = self._spawn(self._launch_job, 'mp-launch')
@@ -1559,11 +1617,25 @@ class MultiplayerCtl(Part):
 
     def _restart_for_hook(self, note=None):
         self._phase('restarting', note or 'Restarting NHL 19 so it goes to %s by itself...' % self._game_name())
-        got = self.stop_emulator()
-        if got == 'unsupported':
-            raise gamesetup.SetupError(RESTART_UNSUPPORTED)
-        if got == 'failed' or self.running():
-            raise gamesetup.SetupError(RESTART_FAILED)
+        self.app_stopped = self.now()   # Setup's Play watch sees this stop as its game's end (after_game skips it)
+        try:
+            got = self.stop_emulator()
+            if got == 'unsupported':
+                raise gamesetup.SetupError(RESTART_UNSUPPORTED)
+            if got == 'failed' or self.running():
+                raise gamesetup.SetupError(RESTART_FAILED)
+        except Exception:
+            # no stop (1.01 cross-row review): the game still running ends on its own later, and that end counts
+            self.app_stopped = -APP_STOP_WINDOW
+            raise
+        # 1.01 review: the stopped game's log is kept now, before the next start empties it (a stop the app made: its
+        # exit is not a crash; only crash lines in the log would be). Never stops the restart (1.01 review).
+        try:
+            emu = self.ctl.setup.known_emulator()
+        except Exception as err:    # noqa: BLE001
+            jobs.log_block(err, 'Keeping the stopped game log')
+        else:
+            self.after_game(emu, 'restart')
 
     def _rematch_note(self):
         if self._chel():
@@ -1678,10 +1750,15 @@ class MultiplayerCtl(Part):
             raise gamesetup.SetupError(f'NHL 19 did not sign in to ShadNet, so it stops at SIGN IN REQUIRED. {why} '
                                        'Close NHL 19 first.')
 
+    def _presses(self):
+        """The app presses the title and READY keys: the player's switch, on a system where it can (1.01 L7: off
+        Windows the switch is off and the card says what to press from the start, without the 80 s of waits)."""
+        return self.press_title and keypress.works()
+
     def _titles(self, emu, signed_in=None):
         """The two title presses (the first only focuses the window); without them the card says what to press.
         `signed_in` runs after the boot wait and raises when the game did not sign in to ShadNet."""
-        if not self.press_title:
+        if not self._presses():
             self._phase('title', manual=True)
             return
         key = keypress.cross_key(emu)
@@ -1709,7 +1786,7 @@ class MultiplayerCtl(Part):
         the card says to press READY."""
         with self.mlock:
             manual = (self.game or {}).get('manual', False)
-        if manual or not self.press_title or self._chel():
+        if manual or not self._presses() or self._chel():
             # a CHEL lobby: no Game Setup stage ever comes, and a blind ✕ would land on World of Chel's screens
             self._phase('ready', ready_manual=True)
             return
@@ -1748,13 +1825,13 @@ class MultiplayerCtl(Part):
             self.sleep(WATCH_POLL)
         self._phase('ended', 'NHL 19 closed.')
         self._spawn(self._history_job, 'mp-history')    # a result may have arrived while the game ran
-        self._after_game(emu)
+        self.after_game(emu, 'lobby')
         self._close_after_game()
 
     def _close_after_game(self):
         """NHL 19 closed after this lobby's match was on (0.97.0, owner): the lobby has no use any more, so the app
         leaves it and says to create a new one. A start that failed or a game closed before the match keeps it (Start
-        the game again). The reports (_after_game) read the history, not the lobby, so they still find the match."""
+        the game again). The reports (after_game) read the history, not the lobby, so they still find the match."""
         with self.mlock:
             code, token = self.code, self.token
             if not code or self.played_in != (code, token):
@@ -1827,14 +1904,33 @@ class MultiplayerCtl(Part):
             jobs.log_block(err, 'Multiplayer')
 
     # --- crash and early-end reports (crashreport.py, docs/notes/reports.md) ------------------------------------
+    def reports_on(self):
+        """Automatic reports go: the player said yes, or never answered and the notice that they are on was shown
+        (1.01, owner 2026-12-03: on unless the player turns them off; a player who said no before keeps no)."""
+        with self.mlock:
+            return self.reports if self.reports_asked else self.reports_seen
+
     def set_reports(self, on):
-        """Automatic reports on (True) or off (False). Either answer ends the one-time question."""
+        """Automatic reports on (True) or off (False). Either answer ends the one-time question (the notice)."""
         if not isinstance(on, bool):
             return {'error': 'Pick yes or no.'}
         with self.mlock:
             self.reports, self.reports_asked = on, True
             self._remember()
         self._changed()
+        self._logs_changed()
+        return {'ok': True}
+
+    def notice_seen(self):
+        """The page drew the notice that reports are on (once, on any tab): from now on they go for a player who never
+        answered, until they turn them off."""
+        with self.mlock:
+            if self.reports_seen:
+                return {'ok': True}
+            self.reports_seen = True
+            self._remember()
+        self._changed()
+        self._logs_changed()
         return {'ok': True}
 
     def send_report(self):
@@ -1848,21 +1944,62 @@ class MultiplayerCtl(Part):
         self._run_report(self._manual_job)
         return {'ok': True}
 
-    def _after_game(self, emu):
-        """Only when the player opted in: after a game closed, a crash report, or an early-end report. The log is read
-        here, before the next start overwrites it; the rest runs in the background."""
-        if not self.reports or not emu:
+    def after_game(self, emu, source='lobby', exit_code=None):
+        """Every game's end (1.01, plan C1-C2): from the lobby's watch (source 'lobby') and from Setup's Play watch
+        ('play', with shadPS4's exit code). The log is read and kept here (gamelogs), before the next start empties it,
+        and a crash is told on the Help bar. With reports on (reports_on): a crash report, else after a lobby game an
+        early-end report, and the Linux / macOS first-run report; the sending runs in the background. One game's end
+        seen by both watchers is handled once. Never raises."""
+        if not emu:
             return
-        text, game_dir, ext = self._game_log(emu), self.ctl.game_dir, self.ext()[0]
-        self._run_report(lambda: (self.first_run(emu, game_dir, text), self._auto_job(emu, game_dir, text, ext)))
+        if source == 'play' and 0 <= self.now() - self.app_stopped < APP_STOP_WINDOW:
+            return      # the app stopped that game for a lobby (kept then as 'restart'); the log now is the next game's
+        try:
+            text = self._game_log(emu)
+            entry, new = gamelogs.keep(launch.log_path(emu), text, CR.own_secrets(emu), source, exit_code)
+        except Exception as err:    # noqa: BLE001 (a kept log must never break the end of a game)
+            jobs.log_block(err, 'Keeping the game log')
+            return
+        if not new:
+            return
+        on = self.reports_on()
+        crashed = CR.crashed(text)
+        if crashed:
+            self._say_crash(entry, 'sending' if on else 'off')
+        self._logs_changed()
+        if not on:
+            return
+        game_dir, ext = self.ctl.game_dir, self.ext()[0]
+        output = output_files()     # now: the reports run in the background, and the next start empties the file
+        self._run_report(lambda: (self.first_run(emu, game_dir, text, output),
+                                  self._auto_job(emu, game_dir, text, ext, source, exit_code, entry, output)))
 
-    def first_run(self, emu, game_dir, text=None):
-        """Linux and macOS, opted in: the one report of the first game on this shadPS4 build (firstrun.py). Called
-        after a lobby game and after Setup's Play; never raises."""
-        if not self.reports or not emu or not crossplay.pool():
+    def _say_crash(self, entry, state, rid='', err=''):
+        """The Help bar after a crash: what it was in words, and what became of its report."""
+        kind = (entry or {}).get('kind') or ''
+        head = f'NHL 19 crashed ({kind}).' if kind not in ('', 'crash') else 'NHL 19 crashed.'
+        why = str(err or '').strip().rstrip('. ')
+        text = {'sending': f'{head} Sending its log to the Overtime server...',
+                'sent': f'{head} Report sent: {rid}. Post the id in our Discord if you want an answer.',
+                'failed': f'{head} The report did not go{": " + why if why else ""}. Press Logs to send it.',
+                'off': f'{head} Press Logs to send its log to Overtime.'}[state]
+        say = getattr(self.ctl, 'say', None)
+        if say is not None:
+            say(text, 'good' if state == 'sent' else 'bad')
+
+    def _logs_changed(self):
+        if 'logs' in (getattr(self.ctl, 'parts', None) or {}):
+            self.ctl.changed('logs')
+
+    def first_run(self, emu, game_dir, text=None, output=UNREAD):
+        """Linux and macOS, reports on (reports_on: a yes, or never answered and the notice seen): the one report of
+        the first game on this shadPS4 build (firstrun.py). Called after a lobby game and after Setup's Play; never
+        raises."""
+        if not self.reports_on() or not emu or not crossplay.pool():
             return
         try:
-            rid = firstrun.run(emu, game_dir, self._game_log(emu) if text is None else text, self.url())
+            rid = firstrun.run(emu, game_dir, self._game_log(emu) if text is None else text, self.url(),
+                               files=output_files() if output is UNREAD else output)
             if rid:
                 self.ctl.host.log(f'First-run report sent ({rid}). Thank you.')
         except (CR.ReportError, LC.LobbyRefused) as err:
@@ -1870,23 +2007,50 @@ class MultiplayerCtl(Part):
         except Exception as err:    # noqa: BLE001 (a report must never break the end of a game)
             jobs.log_block(err, 'First-run report')
 
-    def _auto_job(self, emu, game_dir, text, ext):
-        reason = None
+    def _auto_job(self, emu, game_dir, text, ext, source='lobby', exit_code=None, entry=None, output=None):
+        """The automatic report of one game's end: a crash report (any start), or an early-end report the server asks
+        for (lobby games only)."""
+        reason = rid = None
         try:
             if CR.crashed(text):
-                reason, match = 'crash', self._known_match()
+                reason = 'crash'    # set before the match lookup: a raise there still tells the Help bar (review)
+                match = self._known_match() if source == 'lobby' else None
+            elif source != 'lobby':
+                return
             else:
                 reason = 'early_end'
                 ok, match = self._early_end(ext)
                 if not ok:
                     return
-            rid = self._send_report(reason, text, emu, game_dir, ext, match)
+            more = {'start': source, 'exit_code': exit_code, 'saves': CR.saves_in(text)}
+            rid = self._send_report(reason, text, emu, game_dir, ext, match, more,
+                                    files=output if reason == 'crash' else None)
             self.ctl.host.log(f'Multiplayer: {reason} report sent ({rid}).')
             self._report_done(note=f'Report sent (id {rid}).')
+            if reason == 'crash':   # with no kept log (entry None: its copy failed) the Help bar is still told
+                if entry:
+                    gamelogs.mark(entry['name'], report=rid)
+                self._say_crash(entry, 'sent', rid=rid)
+                self._logs_changed()
         except CR.ReportError as err:
             self.ctl.host.log(f'Multiplayer: the {reason or "automatic"} report was not sent ({err})')
+            if reason == 'crash':
+                if entry:
+                    gamelogs.mark(entry['name'], error=str(err))
+                self._say_crash(entry, 'failed', err=str(err))
+                self._logs_changed()
         except Exception as err:    # noqa: BLE001 (a report must never break the end of a game)
-            jobs.log_block(err, 'Crash report')
+            jobs.log_block(err, 'Early-end report' if reason == 'early_end' else 'Crash report')
+            if reason == 'crash':   # the Help bar never stays on "Sending..."
+                why = f'{type(err).__name__}.'
+                try:
+                    if entry:
+                        gamelogs.mark(entry['name'], **({'report': rid} if rid else {'error': why}))
+                except Exception:   # noqa: BLE001
+                    pass
+                # a raise after the report went (rid) still says it went (review)
+                self._say_crash(entry, 'sent' if rid else 'failed', rid=rid or '', err=why)
+                self._logs_changed()
 
     def _manual_job(self):
         emu, game_dir = self.ctl.setup.known_emulator(), self.ctl.game_dir
@@ -1898,9 +2062,11 @@ class MultiplayerCtl(Part):
         except Exception as err:    # noqa: BLE001
             self._report_done(error=jobs.log_unexpected(err, 'Send a report'))
 
-    def _send_report(self, reason, text, emu, game_dir, ext, match):
-        meta = CR.collect(emu, game_dir, text, ext=ext, match=match)
-        return CR.send(self.url(), CR.build(reason, text, meta, extra=CR.own_secrets(emu)))
+    def _send_report(self, reason, text, emu, game_dir, ext, match, more=None, files=None, extra=None):
+        """extra: what scrub takes out (own_secrets of `emu` when None: its user folder and shadPS4's own folder)."""
+        meta = CR.collect(emu, game_dir, text, ext=ext, match=match, more=more)
+        extra = CR.own_secrets(emu) if extra is None else extra
+        return CR.send(self.url(), CR.build(reason, text, meta, extra=extra, files=files))
 
     def _early_end(self, ext):
         """(True, match id) when the server says this ShadNet id's last match ended early and it is the match just
@@ -1985,11 +2151,13 @@ class MultiplayerCtl(Part):
             return {
                 'you': {'name': self.my_name(), 'name_from': 'typed' if self.name else 'game' if self.logged['npid'] else '',
                         'ext': ext, 'ext_from': source, 'ext_why': self.logged.get('why', ''), 'press': self.press_title,
+                        'presses': keypress.works(),
                         'shadnet': {'npid': self.logged.get('npid') or '', 'state': self.logged.get('state'),
                                     'ready': bool(self.logged.get('user_dir'))},
                         'hud': {'on': self.show_hud, 'link': self.show_link, 'available': self.hud_ok(),
                                 'phrases': list(PHRASES)}},
                 'checks': self._checks_view(),
+                'lag': {'ping': self.peak_ping} if self.peak_ping >= LAG_PING else None,
                 'lobby': lobby,
                 'lobbies': [{'code': str(r['code']), 'host': str(r.get('host') or ''), 'players': r.get('players'),
                              'age': _age(r.get('age')), 'kind': 'chel' if r.get('kind') == 'chel' else 'quick',
@@ -2001,8 +2169,8 @@ class MultiplayerCtl(Part):
                                if m != RU.CHEL_ONES or not self._ones_refused()] if CHEL_LOBBIES else [],
                 'game': self._game_view(lobby),
                 'history': self._history_view(),
-                'reports': {'on': self.reports, 'asked': self.reports_asked, 'busy': self.report['busy'],
-                            'note': self.report['note'], 'error': self.report['error']},
+                'reports': {'on': self.reports_on(), 'asked': self.reports_asked, 'seen': self.reports_seen,
+                            'busy': self.report['busy'], 'note': self.report['note'], 'error': self.report['error']},
                 'error': self.error,
                 'closed': self.closed,
                 'busy': self.busy,
@@ -2179,9 +2347,9 @@ class MultiplayerCtl(Part):
                 now = (at + 5 if matched else at + 4) if phase == 'running' else phases[phase]
             for i, text in enumerate(names):
                 text = text.format(game=self._game_name()).format(partner=partner)
-                if i == at + 2 and (game.get('manual') or not self.press_title):
+                if i == at + 2 and (game.get('manual') or not self._presses()):
                     text = 'Press ✕ on the title screen'
-                if i == at + 3 and not chel and (game.get('ready_manual') or not self.press_title):
+                if i == at + 3 and not chel and (game.get('ready_manual') or not self._presses()):
                     text = 'Press ✕ (READY) on Game Setup'
                 steps.append({'text': text, 'state': 'done' if i < now else 'now' if i == now else 'todo'})
         return {'phase': phase, 'game': self._game_name(), 'note': game.get('note') or '',
@@ -2191,7 +2359,7 @@ class MultiplayerCtl(Part):
 
 def _down_text(text):
     """True for the words a service that did not answer left (cleared once it answers again)."""
-    return text == CERT_TEXT or text.startswith('The lobby service did not answer')
+    return text in (CERT_TEXT, DNS_TEXT) or text.startswith('The lobby service did not answer')
 
 
 # 0.97.0 (owner 2026-11-15, a NULL GPU laptop shows no picture): which screen each player's NHL 19 is on, from the

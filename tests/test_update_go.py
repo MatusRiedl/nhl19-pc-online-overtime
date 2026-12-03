@@ -136,9 +136,11 @@ class Fakes:
         return report(self.problems)
 
     def install(self, session, game, target, name, save_dir, out_root, step=None, log=None, now=None,
-                overwrite=None, folder_slot=None, portraits=None):
+                overwrite=None, folder_slot=None, portraits=None, seattle_ice=None, seattle_kit=None):
         assert not lock_free(self.c.lock), 'the roster is written under ctl.lock'
         self.saved.append({'target': target, 'name': name, 'overwrite': overwrite})
+        self.ice = seattle_ice
+        self.kit = seattle_kit
         self.folder_slot = folder_slot
         for key, _label in install.STEPS:
             if target != install.TARGET_SAVE and key == 'backup':
@@ -903,3 +905,143 @@ def test_an_edit_made_while_the_save_job_starts_counts_as_saved(app, monkeypatch
     c.parts['save'].save_start()
     assert c.busy is None and len(c.session.history) == 1
     assert c.parts['save'].unsaved() == 0
+
+
+def test_go_writes_seattles_centre_ice_as_the_patch_serves_it(app, monkeypatch):
+    """1.01, P2: Update's save gets the served default's Seattle rows (patch.served_seattle: centre ice and kit),
+    read before the lock."""
+    c, host, fakes = app
+    seen = []
+
+    def served(game_dir, schema):
+        seen.append(lock_free(c.lock))
+        return True, 900
+    monkeypatch.setattr(UC.patch, 'served_seattle', served)
+    open_roster(c, fakes)
+    c.calls['update_name']('Season 26')
+    c.calls['update_go']()
+    assert fakes.saved and fakes.ice is True and fakes.kit == 900 and seen == [True]
+
+
+def test_a_failing_read_of_the_served_default_never_stops_the_save(app, monkeypatch):
+    c, host, fakes = app
+
+    def served(game_dir, schema):
+        raise OSError('locked')
+    monkeypatch.setattr(UC.patch, 'served_seattle', served)
+    open_roster(c, fakes)
+    c.calls['update_name']('Season 26')
+    c.calls['update_go']()
+    assert fakes.saved and fakes.ice is None and fakes.kit is None
+    assert any("Seattle's centre ice and kit left as they are: locked" in x for x in host.lines)
+
+
+def test_the_one_press_writes_the_centre_ice_of_the_patch_that_follows(app, monkeypatch):
+    """1.01, P2 (review): the Patch tab's one press saves before its Patch serves a new default, so the save takes the
+    ring that Patch will give it (patch.ring_after with its switches), not the one served now."""
+    c, host, fakes = app
+    seen = []
+    monkeypatch.setattr(UC.patch, 'served_seattle', lambda *a: pytest.fail('the default served now'))
+
+    def after(served, cache_dir, game_dir):
+        seen.append((served, lock_free(c.lock)))
+        return False
+    monkeypatch.setattr(UC.patch, 'ring_after', after)
+    open_roster(c, fakes)
+    c.calls['update_name']('Season 26')
+    switches = {'roster': True, 'art': False, 'league': True, 'photos': False}
+    c.parts['update'].start_go(served=switches)
+    assert fakes.saved and fakes.ice is False and fakes.kit == 900 and seen == [(switches, True)]
+
+
+def _photo_order(app, monkeypatch):
+    """The events of a run: ('served', serving) for each patch.served_portraits, 'draw' (_draw_photos), ('run', the
+    photo files update.run binds with) and 'save'. The served files hold 'drawn' once the photos were drawn."""
+    import dataclasses
+    c, host, fakes = app
+    events = []
+
+    def served(game_dir, cache_dir=None, serving=None):
+        # the drawn local pack counts only for the Patch to come (serving): the game's patch has not got it
+        events.append(('served', serving))
+        return {'old'} | ({'drawn'} if 'draw' in events and serving else set()), [['person']]
+
+    def draw(gathered, portraits):
+        events.append('draw')
+        return {'drawn': 1, 'kept': 0, 'failed': 0}
+    run, install_run, gather = update.run, install.run, update.gather
+
+    def ran(*a, **k):
+        events.append(('run', set((k.get('portraits') or ((), ()))[0])))
+        return run(*a, **k)
+
+    def saved(*a, **k):
+        events.append('save')
+        return install_run(*a, **k)
+    monkeypatch.setattr(UC.patch, 'served_portraits', served)
+    monkeypatch.setattr(c.parts['update'], '_draw_photos', draw)
+    monkeypatch.setattr(update, 'run', ran)
+    monkeypatch.setattr(install, 'run', saved)
+    monkeypatch.setattr(update, 'gather', lambda *a, **k: dataclasses.replace(gather(*a, **k), photos=[{'id': 1}]))
+    open_roster(c, fakes)
+    c.calls['update_name']('Season 26')
+    return events
+
+
+def test_the_one_press_saves_the_photos_its_patch_will_serve(app, monkeypatch):
+    """1.01, P9 (Discord 12-01: a made prospect had a photo on his card, a generic face in NHL 19). The one press drew
+    the photos the people pack lacks after its save, and the Patch right after served them: Play Now had them, the saved
+    roster kept the generic face until the next one press. They are drawn before the roster is changed now, so the save
+    binds them to the files that Patch serves."""
+    c, _host, fakes = app
+    events = _photo_order(app, monkeypatch)
+    c.parts['update'].start_go(served={'roster': True, 'art': True, 'league': True, 'photos': True})
+    assert fakes.saved
+    assert events.index('draw') < events.index('save') and events.count(('served', True)) == 2
+    assert next(e[1] for e in events if e[0] == 'run') == {'old', 'drawn'}
+    assert events.count('draw') == 1 and c.parts['update'].outcome['photos'] == {'drawn': 1, 'kept': 0, 'failed': 0}
+    with c.lock:
+        lines = {x['part']: x['text'] for x in c.parts['update'].result_view()['lines']}
+    assert 'The roster just saved has them' in lines['Player photos']
+
+
+def test_the_one_press_with_photos_off_draws_after_its_save(app, monkeypatch):
+    """The photos switch off: the Patch to come serves no photos, so nothing is drawn before the change."""
+    c, _host, fakes = app
+    events = _photo_order(app, monkeypatch)
+    c.parts['update'].start_go(served={'roster': True, 'art': True, 'league': True, 'photos': False})
+    assert fakes.saved and events.index('save') < events.index('draw') and ('served', False) in events
+
+
+def test_the_update_tab_alone_draws_after_its_save(app, monkeypatch):
+    """No Patch follows: the patch in the game serves the local pack it had (served_portraits counts that one by its
+    sha256), so the binding is read first and the photos drawn after the save, for the next Patch, as before P9."""
+    c, _host, fakes = app
+    events = _photo_order(app, monkeypatch)
+    c.calls['update_go']()
+    assert fakes.saved
+    assert events.index('save') < events.index('draw')
+    assert next(e[1] for e in events if e[0] == 'run') == {'old'}
+    assert ('served', None) in events and events.count('draw') == 1
+    with c.lock:
+        lines = {x['part']: x['text'] for x in c.parts['update'].result_view()['lines']}
+    assert lines['Player photos'].endswith('They show after your next Patch and Update.')
+
+
+def test_kit_after_follows_the_roster_switch_of_the_patch_to_come():
+    """1.01: every default the one press serves (rebuilt by updated_default, kept, or the shipped one) has Seattle's
+    kit on art 900; with the roster switch off no default is served and the save's rows are left."""
+    from overtime_core import teams as T
+    from overtime_roster.app import patch as P
+    assert P.kit_after({'roster': True, 'art': False}) == T.SEATTLE_KIT_ART
+    assert P.kit_after({'roster': False, 'art': True}) is None
+
+
+def test_ring_after_follows_the_switches_of_the_patch_to_come(monkeypatch):
+    from overtime_roster.app import patch as P
+    monkeypatch.setattr(P, 'ring_served', lambda want, cache, game: 'own' if want.get('art') else 'custom')
+    assert P.ring_after({'roster': False, 'art': True}) is None          # no default served: rows left
+    assert P.ring_after({'roster': True, 'art': True}) == 'own'
+    assert P.ring_after({'roster': True, 'art': False}) == 'custom'
+    monkeypatch.setattr(P, 'SEATTLE_CENTER_ICE', False)
+    assert P.ring_after({'roster': True, 'art': True}) is None

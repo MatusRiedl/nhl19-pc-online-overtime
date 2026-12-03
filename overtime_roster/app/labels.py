@@ -51,7 +51,6 @@ SKATER_GROUPS = [
     ('Defense', [('c_defawareness', 'Defensive awareness'), ('c_faceoffs', 'Faceoffs'),
                  ('c_shotblocking', 'Shot blocking'), ('c_stickchecking', 'Stick checking')]),
     ('Senses', [('c_discipline', 'Discipline'), ('c_offawareness', 'Offensive awareness'), ('c_poise', 'Poise')]),
-    ('Overall', [('c_overall', 'Overall (stored)'), ('c_potential', 'Potential')]),
 ]
 GOALIE_GROUPS = [
     ('Glove / stick', [('c_gsh', 'Glove high'), ('c_gsl', 'Glove low'), ('c_ssh', 'Stick high'),
@@ -64,13 +63,34 @@ GOALIE_GROUPS = [
     ('Puck / mind', [('c_pokecheck', 'Poke check'), ('c_passing', 'Passing'),
                      ('c_puckplayfrequency', 'Puck playing frequency'), ('c_aggression', 'Aggressiveness'),
                      ('c_poise', 'Poise'), ('c_consistency', 'Consistency')]),
-    ('Overall', [('c_overall', 'Overall (stored)'), ('c_potential', 'Potential')]),
 ]
+# Not on the card any more (1.01, plan R1): c_potential is not the game's potential (42 or 66 on every row) and
+# c_overall's use is unknown (the game shows skill_overall). A kept edit of either from 1.00 is dropped (myedits.load);
+# the names stay for a change still made through session.edit (beta1's calls, tools).
+RETIRED_RATINGS = {'c_overall': 'Overall (stored)', 'c_potential': 'Potential (stored)'}
+# growthtier (exhibitionskaterai / exhibitiongoalieai, 0-9) is the game's "Future Growth Potential": the index of its
+# TXT_GROWTH_TIER_FWD_n / _DEF_n / _GOA_n names (docs/notes/v100-round2.md "Potential labels"). The card sets it.
+GROWTH_TIERS = {
+    'F': ('Franchise', 'Elite', 'Top 6 F', 'Top 9 F', 'Bottom 6 F', 'AHL Top 6 F', 'AHL Bottom 6 F', 'AHL 4th Line F',
+          'AHL Extra F', 'AHL Other FWD'),
+    'D': ('Franchise', 'Elite', 'Top 4 D', 'Top 6 D', '7th D', 'AHL Top 2 D', 'AHL Top 4 D', 'AHL Top 6 D', 'AHL 7th D',
+          'AHL Other D'),
+    'G': ('Franchise', 'Elite', 'Starter', 'Fringe Starter', 'Backup', 'AHL Starter', 'AHL Fringe G', 'AHL Backup',
+          'AHL Extra G', 'AHL Other G'),
+}
+# the same tiers in words for any position (an edit's line, the kept edits' list)
+GROWTH_WORDS = ('Franchise', 'Elite', 'NHL top', 'NHL middle', 'NHL depth', 'AHL top', 'AHL middle', 'AHL depth',
+                'AHL extra', 'AHL other')
 SKATER_SUMMARY = [('skill_overall', 'Overall'), ('skill_skate', 'Skating'), ('skill_shoot', 'Shooting'),
                   ('skill_puck', 'Hands'), ('skill_physical', 'Physical'), ('skill_defense', 'Defense'),
                   ('skill_sense', 'Senses')]
 GOALIE_SUMMARY = [('skill_overall', 'Overall'), ('skill_reflex', 'Reflexes'), ('skill_control', 'Control'),
                   ('skill_athletics', 'Athletics')]
+
+
+def growth_names(position):
+    """The game's names of the growth tiers 0-9 for a player of this position."""
+    return GROWTH_TIERS['G' if position == GOALIE else 'D' if position == 3 else 'F']
 
 
 def rating_label(field):
@@ -79,7 +99,7 @@ def rating_label(field):
             for f, label in items:
                 if f == field:
                     return label
-    return field
+    return RETIRED_RATINGS.get(field, field)
 
 
 # --- line slots (exhibitionrostertable 1-bit fields) ------------------------------------------------

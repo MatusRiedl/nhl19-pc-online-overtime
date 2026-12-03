@@ -50,6 +50,7 @@ class Watchdog:
         self.window = window
         self.first, self.second = first, second
         self.outcome = None         # 'ok', 'reloaded', 'browser'
+        self.reason = None          # why the browser (to_browser)
 
     def start(self):
         threading.Thread(target=self.run, daemon=True).start()
@@ -68,7 +69,7 @@ class Watchdog:
     def to_browser(self, reason):
         """The way out: `main.run_window` opens the app in the browser when the window has closed."""
         startlog.note(f'opening the browser: {reason}')
-        self.outcome = 'browser'
+        self.outcome, self.reason = 'browser', reason
         self.window.destroy()
 
     def run(self):

@@ -130,6 +130,49 @@ def test_the_browser_fallback_waits_on_a_box_only_where_one_can_show(monkeypatch
     assert Server.waited == ['forever', 'box']
 
 
+# --- WebView2 ---------------------------------------------------------------------------------------------------------
+def test_why_no_window_is_said_in_words_by_pywebviews_own_rule(monkeypatch):
+    """1.01, S2: the same places and floors as pywebview's own check (its four WebView2 channels, per user or per
+    machine, 86 or newer by its first number, .NET 4.6.2): if the two disagreed it would draw the page with Internet
+    Explorer."""
+    monkeypatch.delenv('OVERTIME_NO_WEBVIEW2', raising=False)
+    reg = {}
+
+    def run(machine='AMD64'):
+        return webview2.why_not(read=lambda root, key, value: reg.get((root, key, value)), machine=lambda: machine)
+    net = ('HKEY_LOCAL_MACHINE', webview2.NET_KEY, 'Release')
+    assert '.NET Framework 4.6.2' in run()
+    reg[net] = 528372
+    assert run().startswith('Microsoft Edge WebView2 Runtime is not installed') and webview2.DOWNLOAD in run()
+    clients = SLASH.join(['SOFTWARE', 'WOW6432Node', 'Microsoft', 'EdgeUpdate', 'Clients', ''])
+    runtime = ('HKEY_LOCAL_MACHINE', clients + '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv')
+    reg[runtime] = '0.0.0.0'
+    assert 'not installed' in run()
+    reg[runtime] = '80.0.361.111'
+    assert 'too old' in run() and '80.0.361.111' in run()
+    reg[runtime] = '86.0.100.0'
+    assert run() is None                        # pywebview's floor reads 86.0.622.0, but it compares the first number only
+    reg[runtime] = '85.0.564.70'
+    assert 'too old' in run()
+    reg[runtime] = '131.0.2903.70'
+    assert run() is None
+    user_runtime = ('HKEY_CURRENT_USER', clients.replace(SLASH + 'WOW6432Node', '') +
+                    '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv')
+    reg[user_runtime] = ''
+    assert 'cannot be read' in run()            # pywebview's int('') ends its look before the machine's good one
+    del reg[user_runtime]
+    assert 'not installed' in run('x86')        # a 32-bit Windows has no WOW6432Node
+    del reg[runtime]
+    beta = ('HKEY_CURRENT_USER', clients.replace(SLASH + 'WOW6432Node', '') + '{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}',
+            'pv')
+    reg[beta] = '132.0.2957.11'
+    assert run() is None                        # the Beta channel, for this user only
+    reg[net] = 394801
+    assert '.NET Framework 4.6.2' in run()
+    monkeypatch.setenv('OVERTIME_NO_WEBVIEW2', '1')
+    assert run() == 'OVERTIME_NO_WEBVIEW2=1 is set' and not webview2.available()
+
+
 # --- the message box -------------------------------------------------------------------------------------------------
 def test_the_box_is_the_desktops_own_tool():
     def both(tool):

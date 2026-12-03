@@ -33,6 +33,12 @@ from overtime_core import durable, workers
 FILE = 'patch_speed.json'
 FORMAT = 1
 CAP = 0.99          # the bar is full only when Patch is done
+# 1.01 P7: the bar may not run ahead of the bytes still to write. A first Patch with every jersey pack makes the
+# jerseys for most of its planned time, so the time alone put the bar at 98 % before the 16 GB of team art were written
+# ("99 % at 8 GB, then past 16 GB"). The share shown stays at or under 1 - BYTE_WEIGHT x (bytes left / bytes planned)
+# when the patch writes at least BYTE_FLOOR.
+BYTE_WEIGHT = 0.3
+BYTE_FLOOR = 1 << 30
 MEASURE_AFTER = 3.0     # seconds a step runs before its own speed is taken (a pool's start is not the speed)
 MEASURE_SHARE = 0.02    # and the share of its units done by then
 CREEP_KNEE = 0.8    # a step without units runs on its expected time up to this share of its own, then slows down
@@ -88,9 +94,14 @@ def save(cache_dir, speeds, last):
         pass
 
 
-def patched_text(n):
+def patched_text(n, total=None):
     """The Help bar's count beside the %: "Patched 850 MB", "Patched 10.34 GB" (2^30 bytes, as the app's other sizes;
-    two decimals, so the count moves every 0.01 GB, about 10 MB)."""
+    two decimals, so the count moves every 0.01 GB, about 10 MB). With `total`, the bytes planned (1.01 P7, once the
+    steps are sized): "Patched 8.00 of 26.1 GB", "Patched 300 of 900 MB"; none or less than `n`: the count alone."""
+    if total and total >= n:
+        if total >= 2**30:
+            return f'Patched {n / 2**30:.2f} of {total / 2**30:.1f} GB'
+        return f'Patched {int(n / MB)} of {max(1, int(total / MB))} MB'
     return f'Patched {n / 2**30:.2f} GB' if n >= 2**30 else f'Patched {int(n / MB)} MB'
 
 
@@ -120,8 +131,8 @@ class Meter:
     """The plan of one Patch and the share done. `say(text, share)` shows it (run_job's step); `speeds`: load()'s."""
 
     def __init__(self, say, speeds=None, clock=time.monotonic, interval=0.2, amount=None):
-        """`amount(bytes)`: the text of the bytes the patch has written so far (patched_text), said beside the share:
-        say(text, share, amount); without it say(text, share)."""
+        """`amount(bytes, planned)`: the text of the bytes the patch has written so far and of all it plans to write
+        (patched_text), said beside the share: say(text, share, amount); without it say(text, share)."""
         self._say, self._clock, self._interval, self._amount = say, clock, interval, amount
         self.speeds = dict(speeds or default_speeds())
         self._known = dict(self.speeds)     # the speeds Patch started with: learned() blends into these
@@ -156,6 +167,17 @@ class Meter:
         with self._lock:
             return sum(min(ph.done, ph.units) * ph.per_unit for ph in self._phases.values()
                        if ph.per_unit is not None)
+
+    def planned(self):
+        """The bytes the writing steps write in all, as planned now (never less than written())."""
+        with self._lock:
+            return sum(ph.units * ph.per_unit for ph in self._phases.values() if ph.per_unit is not None)
+
+    def _byte_cap(self):
+        total = self.planned()
+        if total < BYTE_FLOOR:
+            return CAP
+        return 1.0 - BYTE_WEIGHT * max(0.0, total - self.written()) / total
 
     def resize(self, key, units):
         """The step's real size, known now."""
@@ -312,7 +334,7 @@ class Meter:
     def _current(self, now):
         if self.finished:
             return 1.0
-        self._shown = max(self._shown, min(CAP, self._raw(now)))
+        self._shown = max(self._shown, min(CAP, self._raw(now), self._byte_cap()))
         return self._shown
 
     def share(self):
@@ -325,7 +347,7 @@ class Meter:
         with self._lock:
             now = self._clock()
             share = self._current(now)
-            amount = self._amount(self.written()) if self._amount else None
+            amount = self._amount(self.written(), self.planned()) if self._amount else None
             text, last, when, said = self._pushed
             if not force and text == self._text and last is not None and now - when < self._interval / 4:
                 return

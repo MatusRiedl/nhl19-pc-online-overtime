@@ -202,6 +202,21 @@ class SaveCtl(Part):
             return None
         return self.write(then)
 
+    def _seattle(self, served=None):
+        """patch.served_seattle for the game: (ring, kit), Seattle's centre ice and kit as the patch serves them,
+        each None when unknown; never stops a save. `served`: the switches of the Patch that follows this save (the
+        Patch tab's one press), which serves its own default: what that Patch gives it (patch.ring_after, kit_after)."""
+        c = self.ctl
+        try:
+            if not c.game_dir:
+                return None, None
+            if served is not None:
+                return patch.ring_after(served, paths.app_dir('cache'), c.game_dir), patch.kit_after(served)
+            return patch.served_seattle(c.game_dir, c.game.schema)
+        except Exception as err:    # noqa: BLE001
+            c.host.log(f"Seattle's centre ice and kit left as they are: {err}")
+            return None, None
+
     def write(self, then=None):
         c = self.ctl
         roster = c.parts['rosters'].open_roster() or {}
@@ -209,7 +224,28 @@ class SaveCtl(Part):
         with c.lock:
             c.target = install.TARGET_SAVE
             c.slot = roster['id'] if update and roster['id'] in savegame.slot_names() else None
-        return self.save_start(then=then, name=roster.get('name') if update else None, reopen=not update)
+
+        def go():
+            return self.save_start(then=then, name=roster.get('name') if update else None, reopen=not update)
+        if update and c.parts['rosters'].game_changed(roster.get('id')):
+            return self._ask_game_changed(roster, go)
+        return go()
+
+    def _ask_game_changed(self, roster, go):
+        """The open save was saved in NHL 19 after it was opened (1.01, F1; a 1.00.0 report: Save replaced the game's
+        moves with the app's older copy): never written over without the player's word."""
+        c = self.ctl
+        name = roster.get('name') or roster.get('id')
+        c.host.log(f"Save: {roster.get('id')} was saved in NHL 19 after Overtime opened it; asked before writing over it")
+        c.shell.ask('NHL 19 changed this roster', [
+            f'{name} was saved in NHL 19 after Overtime opened it, so it holds moves or edits made in the game.',
+            "Saving now would replace them with Overtime's copy; the game's version would stay only in the backup.",
+            'Bring in game moves takes the moves made in the game into this roster first. Then save. Only the moves '
+            "you tick come over: ratings, names, numbers, lines and moves left out are replaced by Overtime's."],
+            [('Bring in game moves', 'moves', 'primary'), ('Save over it', 'save', 'danger'),
+             ('Go back', 'back', 'plain')],
+            {'moves': lambda: c.parts['trade'].import_pick(roster['id']), 'save': go})
+        return None
 
     # --- beta1's Verify & save ---------------------------------------------------------------------------------------
     def run_verify(self):
@@ -291,10 +327,12 @@ class SaveCtl(Part):
             except Exception as err:    # noqa: BLE001 (photos never stop a save)
                 c.host.log(f'Player photos left as they are: {err}')
                 portraits = None
+            ring, kit = self._seattle()
             with c.lock:  # nobody edits while the roster is written
                 written[:] = session.history    # an edit made after the click is in the file too
                 out = install.run(session, c.game, target, name, c.save_dir, paths.app_dir('exports'),
-                                  step=step, log=c.host.log, overwrite=slot, portraits=portraits)
+                                  step=step, log=c.host.log, overwrite=slot, portraits=portraits,
+                                  seattle_ice=ring, seattle_kit=kit)
                 keep = None
                 if out.ok and c.session is session:
                     try:
@@ -325,6 +363,9 @@ class SaveCtl(Part):
                 c.refresh_sources(quiet=True)
                 if reopen and target == install.TARGET_SAVE and out.folder and c.session is session:
                     self.opened(os.path.basename(os.path.normpath(out.folder)))
+                if target == install.TARGET_SAVE and out.folder and c.session is session:
+                    with c.lock:    # the file just written is the one the next Save compares with
+                        c.parts['rosters'].saved_as(os.path.basename(os.path.normpath(out.folder)))
             # a save makes the applied changes the base: Lines' and Strategy's notes and Take back follow
             c.changed('save', 'source', 'editor', 'lines', 'strategy')
             if out.ok and then:

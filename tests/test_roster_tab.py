@@ -1,12 +1,26 @@
 """The Roster tab through the Controller the way the page drives it (docs/ui/roster.md): the list and the card, every
 wrong field at once, one change per Apply, each player's own Undo, typed values kept for later, and the Face & type
 and Equipment windows (picks held until Apply, Take back per player). The game's own roster, nothing written."""
+import pathlib
+
 import pytest
 
 from overtime_core import equipment as EQ, faces as F
 from overtime_roster.app import controller as C, jobs, roster_card as RC, sources
 
 from test_editors_app import Host
+
+
+def test_the_potential_words_and_row():
+    """1.01 R1/R2 without the game: an old potential by the names of the position he had, the new one by his new
+    position's; retired ratings keep a name; the page has the Potential row with the card's tier names."""
+    from overtime_roster.app import labels as L
+    assert RC.change_words([('tier', 2, 4)], 0, 3) == ['potential Top 4 D to Bottom 6 F']
+    assert RC.change_words([('tier', 2, 4)], 3) == ['potential Top 4 D to 7th D']
+    assert RC.change_words([('tier', 1, 3)]) == ['potential Elite to NHL middle']
+    assert L.rating_label('c_overall') == 'Overall (stored)' and L.rating_label('c_potential') == 'Potential (stored)'
+    page = (pathlib.Path(RC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'roster.js').read_text(encoding='utf-8')
+    assert 'label="Potential" k="tier"' in page and 'c.choices.tiers' in page and "set('tier', v)" in page
 
 TEAM = 11   # Edmonton
 
@@ -234,3 +248,44 @@ def test_leaving_the_tab_closes_the_windows_and_save_applies_the_card(app, monke
     v = snap(c, 'roster_card')['values']
     c.parts['save'].save({'id': a, 'values': {**v, 'height': v['height'] + 3}})
     assert snap(c, 'roster_card')['values']['height'] != v['height']
+
+
+def test_the_card_sets_his_potential_and_shows_no_stored_overall(app):
+    """1.01 R1, R2: the game's "Future Growth Potential" label is growthtier (docs/notes/v100-round2.md); the
+    "Overall (stored)" and "Potential" boxes (c_overall, c_potential) were not it, so the card no longer shows them."""
+    c = app
+    s = c.session
+    card = snap(c, 'roster_card')
+    keys = {k for g in card['rating_groups'] for k, _l in g['items']}
+    assert keys and not keys & {'c_overall', 'c_potential'}
+    assert [g['title'] for g in card['rating_groups']][-1] != 'Overall'
+    table, row, ai = s.ai(s.bio(c.player)[1])
+    tier = card['values']['tier']
+    assert tier == ai['growthtier']
+    names = dict(card['choices']['tiers'])
+    assert len(names) == 10 and (names[0], names[1], names[2], names[8]) == ('Franchise', 'Elite', 'Top 6 F', 'AHL Extra F')
+    other = 4 if tier != 4 else 5
+    before, n = raw(c), len(s.history)
+    assert c.calls['roster_apply']({'tier': other}) == {'ok': True, 'changes': 1}
+    assert s.db[table].get(row, 'growthtier') == other and len(s.history) == n + 1
+    card = snap(c, 'roster_card')
+    assert card['values']['tier'] == other and 'tier' in card['edited']
+    assert next(x for x in snap(c, 'roster')['rows'] if x['id'] == c.player)['note'] == 'Edited: potential'
+    assert s.history[-1].label.endswith(f'potential {names[tier]} to {names[other]}')    # the names in the list
+    assert RC.change_words([('tier', 1, 3)]) == ['potential Elite to NHL middle']             # any position
+    assert c.calls['roster_undo']('applied') == {'ok': True} and raw(c) == before
+
+    # a tier the game has no name for is refused by name; the old boxes typed by an old page change nothing
+    reply = c.calls['roster_apply']({'tier': 12})
+    assert reply['ok'] is False and [p['key'] for p in reply['problems']] == ['tier']
+    c.calls['roster_undo']('typed')
+    assert c.calls['roster_apply']({'ratings': {'c_overall': 99, 'c_potential': 99}}) == {'ok': True, 'changes': 0}
+    assert raw(c) == before
+
+    # a goalie's and a defenceman's names
+    g = next(p for p in s.players_of(TEAM) if s.bio(p)[1]['position'] == F.GOALIE)
+    c.calls['roster_player'](g, None)
+    assert dict(snap(c, 'roster_card')['choices']['tiers'])[2] == 'Starter'
+    d = next(p for p in s.players_of(TEAM) if s.bio(p)[1]['position'] == 3)
+    c.calls['roster_player'](d, None)
+    assert dict(snap(c, 'roster_card')['choices']['tiers'])[2] == 'Top 4 D'

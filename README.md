@@ -62,6 +62,10 @@ Questions, news and help: **[gg.puckpeak.com](https://gg.puckpeak.com)**
 
 Step by step: [QUICKSTART.md](QUICKSTART.md).
 
+Crash reports: when NHL 19 crashes, Overtime sends the game's log (scrubbed), the app and emulator versions, the CPU
+and your ShadNet account number to the Overtime server, which keeps them 30 days at most. Turn it off in
+Multiplayer > Advanced > Reports. The **Logs** button shows every log in one place.
+
 ## What you need
 
 - A PC with Windows 10 or 11, Linux with glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, SteamOS 3.6 or newer), or a
@@ -69,6 +73,9 @@ Step by step: [QUICKSTART.md](QUICKSTART.md).
   playing. The CPU: a 64-bit Intel (4th generation, 2013, or newer) or AMD Ryzen; a Mac with an Apple chip runs
   the game through Apple's Rosetta.
 - Your own NHL 19: **CUSA11126 with update 1.60** (a game folder or the PKGs). The app refuses other versions.
+- About 20 GB of free disk space (an estimate from the file sizes) for the first Patch with every jersey pack on:
+  about 15 GB of team art beside the game and about 5 GB of jerseys and packs in the app's own folder. Less with
+  packs switched off; Patch checks the room before it starts.
 - A free **ShadNet** account for online play (made inside the app).
 
 ## How it works

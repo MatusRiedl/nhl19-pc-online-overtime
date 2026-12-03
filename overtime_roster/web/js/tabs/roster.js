@@ -234,6 +234,10 @@ function PlayerCard({ s, c, form, set, setRating, dirty, onApply, onUndo }) {
         <${Row} label="Cap hit ($M)" k="salary" c=${c} form=${form} edited=${edited} aside=${Number(form.salary) ? money(Number(form.salary)) : ''}>
           <${Input} k="salary" form=${form} set=${set} off=${off}/><//>
         <${Row} label="Years left" k="years" c=${c} form=${form} edited=${edited}><${Input} k="years" form=${form} set=${set} off=${off} numeric/><//>
+        ${c.values.tier != null && html`<${Row} label="Potential" k="tier" c=${c} form=${form} edited=${edited}>
+          <${Select} value=${form.tier} disabled=${off} options=${c.choices.tiers.map(([value, label]) => ({ value, label }))}
+            title="The game's Future Growth Potential. An update only ever raises it; one you set here is kept."
+            onChange=${(v) => set('tier', v)}/><//>`}
       </div>
 
       <div class="ro-sec caps">Face & type</div>

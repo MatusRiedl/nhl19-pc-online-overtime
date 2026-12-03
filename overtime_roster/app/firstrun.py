@@ -3,9 +3,11 @@
 Nobody on the team has such a computer, so what the first players' computers say is how we learn whether NHL 19
 starts there. Only when the player opted in to reports (Multiplayer's one-time question, the same switch as the crash
 reports), after the first game on each shadPS4 build the app sends one report of reason 'first_run': the usual facts
-(crashreport.collect), the system, what preflight.py found, and the first lines of shad_log.txt, which name the GPU,
-the Vulkan driver and how many CPU patches the static pass made. It goes through crashreport.build, so the player's
-name, home folder, addresses and ShadNet details are taken out as in every report. Windows sends none.
+(crashreport.collect), the system, what preflight.py found, the first lines of shad_log.txt, which name the GPU,
+the Vulkan driver and how many CPU patches the static pass made, and its last lines, where a start that stopped
+stopped (1.01, plan L6), with the emulator's own output (launch.output_path) when it printed any. It goes through
+crashreport.build, so the player's name, home folder, addresses and ShadNet details are taken out as in every report.
+Windows sends none.
 
 What was sent is kept in the app's folder (first_run.json): {"<sha256 of the shadPS4>": "<report id>" | tries}.
 A build is tried at most TRIES times (a server that does not know the reason yet refuses it). Standard library only.
@@ -22,6 +24,7 @@ from . import crashreport, crossplay, paths, preflight
 FILE = 'first_run.json'
 REASON = 'first_run'
 HEAD = 1500             # the log's first lines: the start-up, the GPU, the patches, the first frames
+TAIL = 1500             # and its last: where it ended (a black screen's last step, a crash)
 MIN_LINES = 5           # an emptier log is no game start: the next game is the first one
 TRIES = 3
 
@@ -72,13 +75,15 @@ def meta(rows, system=None):
     return out
 
 
-def head(log_text):
-    return '\n'.join((log_text or '').splitlines()[:HEAD])
+def cut(log_text):
+    """The log's first HEAD and last TAIL lines, with a line saying how many were left out between."""
+    return crashreport.cap_log(log_text, HEAD, TAIL)
 
 
-def run(emu, game_dir, log_text, base_url, system=None, send=crashreport.send, rows=None):
+def run(emu, game_dir, log_text, base_url, system=None, send=crashreport.send, rows=None, files=None):
     """Send the report when one is wanted and the log shows a start. Returns the report's id, or None (not wanted,
-    no log yet). crashreport.ReportError when the server did not take it (the try is counted)."""
+    no log yet). crashreport.ReportError when the server did not take it (the try is counted). files: {name: text}
+    sent with it (the emulator's output)."""
     system = system or sys.platform
     if not crossplay.pool(system) or not emu:
         return None
@@ -87,8 +92,8 @@ def run(emu, game_dir, log_text, base_url, system=None, send=crashreport.send, r
     if not wanted(sha, system) or len((log_text or '').splitlines()) < MIN_LINES:
         return None
     rows = preflight.cached(system) if rows is None else rows
-    body = crashreport.build(REASON, head(log_text), {**facts, **meta(rows, system)},
-                             extra=crashreport.own_secrets(emu))
+    body = crashreport.build(REASON, cut(log_text), {**facts, **meta(rows, system)},
+                             extra=crashreport.own_secrets(emu), files=files)
     try:
         rid = send(base_url, body)
     except crashreport.ReportError:

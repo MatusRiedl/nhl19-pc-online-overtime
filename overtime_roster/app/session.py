@@ -295,6 +295,9 @@ class RosterSession:
         except (EditError, ValueError, TypeError, KeyError) as err:
             self._rollback(ch)
             raise EditError(str(err)) from None
+        except BaseException:   # any other raise takes back what was set too (1.01: gear Apply's IndexError), as bulk does
+            self._rollback(ch)
+            raise
         if any(table in self.rows for table, _row in ch.snaps):
             self._index()
         return self._commit(ch), out

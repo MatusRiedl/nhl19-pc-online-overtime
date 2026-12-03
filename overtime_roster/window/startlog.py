@@ -9,6 +9,7 @@ FILE = 'start.log'
 HEAD = '=== start '
 KEEP = 20           # starts
 
+_begun = []        # this process's starts in the log (begin_once)
 ready_called = threading.Event()
 page_up = threading.Event()
 
@@ -24,12 +25,19 @@ def begin(version):
             old = f.read()
     except OSError:
         old = ''
+    _begun.append(version)
     starts = [HEAD + part for part in old.split(HEAD)[1:]][-(KEEP - 1):]
     try:
         with open(path(), 'w', encoding='utf-8') as f:
             f.write(''.join(starts) + f'{HEAD}{time.strftime("%Y-%m-%d %H:%M:%S")}  version {version}\n')
     except OSError:
         pass
+
+
+def begin_once(version):
+    """begin, unless this start already has its lines (the window's start began them)."""
+    if not _begun:
+        begin(version)
 
 
 def note(text):

@@ -318,6 +318,7 @@ class TradeCtl(Part):
         if src is None:
             state['error'] = 'That save is gone. Pick another one.'
         else:
+            state['print'] = savegame.fingerprint(src.path)     # taken first: the version these moves come from
             try:
                 theirs, _label = sources.load(src, c.game)
             except Exception as err:    # noqa: BLE001 - a save the game wrote halfway or another title's
@@ -382,6 +383,9 @@ class TradeCtl(Part):
             ch.tab, ch.team = NOTE_TAB, None
             self.importing = None
             self.note = {'session': s, 'change': ch}
+            rosters = c.parts.get('rosters')
+            if rosters is not None and imp.get('print') and imp['folder'] == (rosters.open_roster() or {}).get('id'):
+                rosters.file_print = imp['print']      # the open save's game moves are in: Save may write over it
         c.host.log(f'Trade: {label}')
         c.say(f'{label}. Not saved yet: the note on the Players card says what is next.', 'good')
         c.changed('trade', 'editor', 'lines', 'strategy', 'save', 'office')

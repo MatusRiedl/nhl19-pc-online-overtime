@@ -345,11 +345,40 @@ def _why(lines):
     return ''
 
 
+def _game_there(title, game_dir, parent):
+    """The folder that already holds NHL 19 `title` from its game PKG (eboot.bin and the base archives): the game
+    Overtime uses, or the folder a game PKG beside it went into before. (folder, read_game's dict), or (None, None)."""
+    for folder in (game_dir and gamefiles.roots(game_dir)[0], os.path.join(parent, title)):
+        if (folder and os.path.isfile(os.path.join(folder, 'eboot.bin')) and not gamesetup._update_only(folder)
+                and gamesetup.read_game(folder).get('title_id') == title):
+            return folder, gamesetup.read_game(folder)
+    return None, None
+
+
+def _refuse_a_second_game(pkg, title, game_dir):
+    """The game PKG picked again where that game is already installed (1.00.0 report: it went into a second folder,
+    `CUSA11126-2`, and the player was asked for the update again): PkgError naming the file Overtime needs, before
+    anything is extracted. A broken folder (no eboot.bin, only update files) or the other region is no reason."""
+    folder, game = _game_there(title, game_dir, os.path.dirname(pkg))
+    if not folder:
+        return
+    needed = gamesetup.APP_VER.lstrip('0')
+    again = ' To install the game again, move that folder out first.'
+    if game.get('ok'):
+        raise PkgError(f'NHL 19 {needed} is already in {folder} and ready: nothing to install.{again}')
+    found, _others = find_update(pkg, title)
+    pick = (f'{os.path.basename(found)} (update {needed}, in the same folder as this PKG)' if found
+            else f'the update {needed} PKG')
+    raise PkgError(f'This PKG is the game itself, and NHL 19 is already in {folder}. Pick {pick} with Find game.'
+                   f'{again}')
+
+
 def install(pkg, game_dir=None, progress=None, running=None, popen=subprocess.Popen, opener=None, want=None):
     """Install one NHL 19 PKG. The base: a new folder next to the PKG. The update: a new `<game>-patch` folder beside
     `game_dir` (the base must be there). Returns (folder of the game to use, BASE | UPDATE, read_game's dict).
     progress(stage 'tool' | 'extract', done, total). `want` (BASE or UPDATE): any other kind the tool reads is refused
-    before anything is extracted. PkgError in words for everything that stops it."""
+    before anything is extracted. A game PKG whose game is already installed is refused (its own param.sfo is read
+    first, so not even the tool runs). PkgError in words for everything that stops it."""
     pkg = os.path.abspath(pkg)
     title = title_of(pkg)
     if title not in gamesetup.TITLE_IDS:
@@ -357,12 +386,20 @@ def install(pkg, game_dir=None, progress=None, running=None, popen=subprocess.Po
     gamesetup._refuse_while_running(running)
     if overlay.launcher_running():
         raise PkgError('Close the shadPS4 launcher first.')
+    try:
+        category = sfo_of(pkg).get('CATEGORY')
+    except PkgError:
+        category = None             # no param.sfo read here: the tool's reading below decides
+    if want is None and category == 'gd':
+        _refuse_a_second_game(pkg, title, game_dir)
     exe = ensure_tool((lambda d, t: progress('tool', d, t)) if progress else None, opener)
     k = kind(exe, pkg, popen)
     if want is not None and k != want:
         raise PkgError(f'The PKG tool reads {os.path.basename(pkg)} as {_WHAT[k]}, not as {_WHAT[want]}.')
     if k == DLC:
         raise PkgError('This PKG is DLC. NHL 19 needs only the game and its update 1.60.')
+    if k == BASE:
+        _refuse_a_second_game(pkg, title, game_dir)
     if k == UPDATE:
         game = gamesetup.read_game(game_dir) if game_dir else None
         base = gamefiles.roots(game_dir)[0] if game_dir else None

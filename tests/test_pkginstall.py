@@ -125,9 +125,81 @@ def test_base_goes_into_a_new_folder_beside_the_pkg(home):
     assert use == str(home / 'dl' / 'CUSA11126') and kind == pkginstall.BASE
     assert game['title_id'] == 'CUSA11126' and game['app_ver'] == '01.00' and not game['ok']
     assert sorted(os.listdir(home / 'dl')) == ['CUSA11126', 'game.pkg']      # the scratch folder is gone
-    # a folder of that name already there is never written into
-    use2, _kind, _game = _install(pkg)
-    assert use2 == str(home / 'dl' / 'CUSA11126-2')
+    # a folder of that name already there is never written into (here one with no game in it)
+    (home / 'dl2').mkdir()
+    (home / 'dl2' / 'CUSA11126').mkdir()
+    (home / 'dl2' / 'CUSA11126' / 'notes.txt').write_text('mine')
+    use2, _kind, _game = _install(_pkg(home / 'dl2' / 'game.pkg'))
+    assert use2 == str(home / 'dl2' / 'CUSA11126-2')
+    assert os.listdir(home / 'dl2' / 'CUSA11126') == ['notes.txt']
+
+
+# --- the game PKG picked again where its game already is (1.00.0 report: a second game, CUSA11126-2) -------------------
+def test_the_game_pkg_again_is_refused_before_the_tool_runs(home):
+    games = home / 'games'
+    _game_files(games / 'NHL 19', '01.00')
+    (home / 'dl').mkdir()
+    pkg = _full_pkg(home / 'dl' / 'NHL.19.PS4.pkg', category='gd', app_ver='01.00')
+    tool = FakeTool(_kind_from_sfo)
+    with pytest.raises(pkginstall.PkgError) as err:
+        _install(pkg, games / 'NHL 19', tool)
+    said = str(err.value)
+    assert 'the game itself' in said and str(games / 'NHL 19') in said and 'the update 1.60 PKG' in said
+    assert 'move that folder out first' in said
+    assert tool.calls == [] and sorted(os.listdir(home / 'dl')) == ['NHL.19.PS4.pkg']
+    assert sorted(os.listdir(games)) == ['NHL 19']
+
+
+def test_the_refusal_names_the_update_beside_the_pkg(home):
+    games = home / 'games'
+    _game_files(games / 'NHL 19', '01.00')
+    (home / 'dl').mkdir()
+    pkg = _full_pkg(home / 'dl' / 'NHL.19.PS4.pkg', category='gd', app_ver='01.00')
+    _full_pkg(home / 'dl' / 'NHL.19.Update.v1.60.PS4.pkg')
+    with pytest.raises(pkginstall.PkgError, match=r'Pick NHL\.19\.Update\.v1\.60\.PS4\.pkg \(update 1\.60'):
+        _install(pkg, games / 'NHL 19', FakeTool(_kind_from_sfo))
+
+
+def test_a_ready_game_says_nothing_to_install(home):
+    games = home / 'games'
+    _game_files(games / 'NHL 19', '01.00')
+    _game_files(games / 'NHL 19-patch', '01.60')
+    pkg = _full_pkg(home / 'game.pkg', category='gd', app_ver='01.00')
+    with pytest.raises(pkginstall.PkgError, match='already in .* and ready: nothing to install'):
+        _install(pkg, games / 'NHL 19-patch', FakeTool(_kind_from_sfo))       # the update folder picked: same game
+
+
+def test_the_folder_a_game_pkg_made_before_counts_too(home):
+    """No game set in Setup yet (Find game was not pressed), but the PKG's own folder already holds its game: the
+    same refusal, also when the PKG carries no param.sfo Overtime reads (the tool's reading decides)."""
+    (home / 'dl').mkdir()
+    pkg = _pkg(home / 'dl' / 'game.pkg')
+    _install(pkg)
+    with pytest.raises(pkginstall.PkgError, match='the game itself, and NHL 19 is already in'):
+        _install(pkg)
+    assert sorted(os.listdir(home / 'dl')) == ['CUSA11126', 'game.pkg']
+
+
+@pytest.mark.parametrize('case', ['broken', 'update only', 'other region'])
+def test_a_broken_folder_or_the_other_region_is_no_reason(home, case):
+    games = home / 'games'
+    if case == 'other region':
+        (games / 'US' / 'sce_sys').mkdir(parents=True)
+        (games / 'US' / 'sce_sys' / 'param.sfo').write_bytes(_sfo(title_id='CUSA11116', app_ver='01.00'))
+        (games / 'US' / 'eboot.bin').write_bytes(b'\x7fELF')
+        game_dir = games / 'US'
+    else:
+        _game_files(games / 'NHL 19', '01.60' if case == 'update only' else '01.00')
+        if case == 'update only':
+            (games / 'NHL 19' / 'databigs').mkdir()
+            (games / 'NHL 19' / 'databigs' / 'patch_10.big').write_bytes(b'x')
+        else:
+            os.remove(games / 'NHL 19' / 'eboot.bin')
+        game_dir = games / 'NHL 19'
+    (home / 'dl').mkdir()
+    pkg = _full_pkg(home / 'dl' / 'game.pkg', category='gd', app_ver='01.00')
+    use, kind, _game = _install(pkg, game_dir, FakeTool(_kind_from_sfo))
+    assert kind == pkginstall.BASE and use == str(home / 'dl' / 'CUSA11126')
 
 
 def test_update_goes_beside_the_game_as_shadps4_mounts_it(home):

@@ -42,9 +42,22 @@ def test_scrub_takes_out_the_players_own_details(pc, text, want):
     'at 19:11:44 and 12:34:56.789',
     'Foo::Bar and std::string',
     'Applied patch: Cross-vendor exact math, Offset: 0x1d61423',
+    'driver 32.0.15.6094 and 31.0.24027.1012',     # Windows driver versions: a part over 255, so never an address
 ])
 def test_scrub_leaves_hex_versions_and_times_alone(pc, text):
     assert CR.scrub(text) == text
+
+
+def test_an_address_goes_whatever_word_stands_before_it(pc):
+    """1.01 reviews: an exception for "version 1.0.0.1" let "relay version 203.0.113.5" through; privacy first."""
+    assert CR.scrub('server ver 203.0.113.5, relay version 203.0.113.6, driver 32.0.12.100') == \
+        'server ver <ip>, relay version <ip>, driver <ip>'
+
+
+def test_a_secret_as_a_json_file_writes_it_goes_too(pc):
+    """1.01 review: users.json writes a password with a quote or backslash escaped, so the exact value never matched."""
+    extra = [('pa"ss\\w0rd', '<secret>')]
+    assert CR.scrub('{"password": "pa\\"ss\\\\w0rd"} and pa"ss\\w0rd', extra) == '{"password": "<secret>"} and <secret>'
 
 
 def test_scrub_skips_very_short_names(monkeypatch):
@@ -65,6 +78,13 @@ def test_scrub_takes_out_the_shadnet_details_it_is_given(pc):
     assert CR.scrub(text, extra) == "signed in npid='<npid>' pw=<secret> token <secret> and Skater_990"
 
 
+def test_a_secret_with_an_at_sign_goes_whole_and_an_email_extra_too(pc):
+    """1.01 review: EMAIL ran first and cut a password x@y.zz9Q into <email>9Q, so the exact secret never matched."""
+    extra = [('x@y.zz9Q', '<secret>'), ('jdoe@mail.com', '<email>'), ('skater', '<npid>')]
+    text = 'pw x@y.zz9Q mail jdoe@mail.com JDOE@mail.com other a@b.cd npid skater'
+    assert CR.scrub(text, extra) == 'pw <secret> mail <email> <email> other <email> npid <npid>'
+
+
 def test_scrub_skips_too_short_extras(pc):
     assert CR.scrub('pw abc id ab', [('abc', '<secret>'), ('ab', '<npid>')]) == 'pw abc id ab'
 
@@ -82,6 +102,7 @@ def test_own_secrets_reads_every_users_shadnet_details(tmp_path, monkeypatch):
         {'user_name': 'Matus', 'shadnet_npid': '', 'shadnet_password': ''}, 'junk']}}
     (tmp_path / 'users.json').write_text(json.dumps(users), encoding='utf-8')
     monkeypatch.setattr(CR.gamesetup, 'emu_user_dir', lambda emu: str(tmp_path))
+    monkeypatch.setattr(CR.gamesetup, 'appdata_dir', lambda: str(tmp_path / 'no-appdata'))
     assert CR.own_secrets('shadPS4.exe') == [('skater', '<npid>'), ('a@b.cd', '<email>'), ('hunter2', '<secret>'),
                                              ('Matus', '<name>')]
 
@@ -90,7 +111,33 @@ def test_own_secrets_never_raises(monkeypatch):
     def boom(emu):
         raise OSError('no folder')
     monkeypatch.setattr(CR.gamesetup, 'emu_user_dir', boom)
+    monkeypatch.setattr(CR.gamesetup, 'appdata_dir', lambda: (_ for _ in ()).throw(OSError('no appdata')))
     assert CR.own_secrets('shadPS4.exe') == [] and CR.own_secrets(None) == []
+
+
+def test_own_secrets_adds_shadps4s_own_folder_once(tmp_path, monkeypatch):
+    """1.01 round D: the automatic reports and kept game logs took out only the emulator's own users.json; a portable
+    emulator's report went out with the Online ID kept in shadPS4's own folder (the Logs window took out both)."""
+    emu_dir, appdata = tmp_path / 'user', tmp_path / 'appdata'
+    for where, ids in ((emu_dir, ('skater', 'AppSkater9')), (appdata, ('AppSkater9', 'Other_1'))):
+        where.mkdir()
+        (where / 'users.json').write_text(json.dumps({'Users': {'user': [
+            {'user_name': 'shadPS4', 'shadnet_npid': npid} for npid in ids]}}), encoding='utf-8')
+    monkeypatch.setattr(CR.gamesetup, 'emu_user_dir', lambda emu: str(emu_dir))
+    monkeypatch.setattr(CR.gamesetup, 'appdata_dir', lambda: str(appdata))
+    assert CR.own_secrets('shadPS4.exe') == [('skater', '<npid>'), ('AppSkater9', '<npid>'), ('Other_1', '<npid>')]
+    assert CR.own_secrets(None) == [('AppSkater9', '<npid>'), ('Other_1', '<npid>')]     # no emulator: its folder is not read
+
+
+def test_an_online_id_the_log_names_goes_even_when_users_json_no_longer_holds_it():
+    """1.01 round D: shadPS4 logs the Online ID it signed in with; one changed since is in no users.json."""
+    log = ("ConnectUser: user_id=1000 signed in npid='OldSkater' accountId=16349\n"
+           "HandleLoginReply: Logged in npid='Old-Sk_8' userId=16349\n")
+    out = CR.scrub(log)
+    assert 'OldSkater' not in out and 'Old-Sk_8' not in out
+    assert out == ("ConnectUser: user_id=1000 signed in npid='<npid>' accountId=16349\n"
+                   "HandleLoginReply: Logged in npid='<npid>' userId=16349\n")
+    assert CR.scrub("npid='skater'", [('skater', '<npid>')]) == "npid='<npid>'"
 
 
 # --- the log cap ---------------------------------------------------------------------------------------------------
@@ -296,3 +343,100 @@ def test_linux_and_macos_name_the_user_and_the_computer_their_own_way(monkeypatc
     monkeypatch.setattr(CR.platform, 'node', lambda: 'steamdeck')
     monkeypatch.setattr(CR, '_own_names', lambda: names)
     assert CR.scrub('deckard@steamdeck: /run/media/deckard/x') == '<user>@<pc>: /run/media/<user>/x'
+
+
+# --- 1.01: several files in one report, the crash in words, the saves (plan C1, C3, C4) ---------------------------
+
+def test_files_go_scrubbed_beside_the_log_and_pass_the_servers_check(pc):
+    reports = pytest.importorskip('overtime_server.reports')       # the public copy has the app, not the server
+    files = {'app.log': 'C:\\Users\\jdoe\\x and jdoe@mail.com\n', 'system.txt': 'PC GAMING-PC\n',
+             '../bad.txt': 'x', 'notext.txt': 5}
+    doc = json.loads(gzip.decompress(CR.build('manual', 'log\n', {}, files=files)))
+    assert doc['files'] == {'app.log': '<home>\\x and <email>\n', 'system.txt': 'PC <pc>\n'}   # bad names left out
+    reports.check(doc)
+
+
+def test_a_report_without_files_has_no_files_key(pc):
+    assert 'files' not in json.loads(gzip.decompress(CR.build('crash', 'log\n', {})))
+
+
+def test_each_file_is_cut_to_its_first_and_last_lines(pc):
+    text = '\n'.join(f'line {i}' for i in range(10000))
+    doc = json.loads(gzip.decompress(CR.build('manual', '', {}, files={'app.log': text})))
+    kept = doc['files']['app.log'].splitlines()
+    assert len(kept) == CR.FILE_HEAD + CR.FILE_TAIL + 1 and 'lines left out' in kept[CR.FILE_HEAD]
+
+
+def test_at_most_sixteen_files_go():
+    files = {f'f{i}.txt': 'x' for i in range(20)}
+    doc = json.loads(gzip.decompress(CR.build('manual', '', {}, files=files)))
+    assert list(doc['files']) == [f'f{i}.txt' for i in range(16)]
+
+
+def test_too_big_files_go_last_first_and_the_log_stays_whole(pc):
+    import os
+    noise = lambda n: '\n'.join(os.urandom(150).hex() for _ in range(n))   # noqa: E731 (hex: about half compresses)
+    names = ['a.txt'] + [f'n{i}.txt' for i in range(6)]
+    files = {'a.txt': 'small\n', **{n: noise(4000) for n in names[1:]}}      # six of about 0.6 MB gzip each
+    log = 'crash line\n' * 100
+    body = CR.build('manual', log, {}, files=files)
+    doc = json.loads(gzip.decompress(body))
+    assert len(body) <= CR.MAX_BODY
+    assert doc['log'] == log
+    kept = list(doc['files'])
+    assert kept == names[:len(kept)] and 1 <= len(kept) < len(names)
+    assert doc['meta']['files_left_out'] == len(names) - len(kept)         # 1.01 review: the server's copy says so
+    assert 'files_left_out' not in json.loads(gzip.decompress(CR.build('manual', log, {}, files={'a.txt': 'x'})))['meta']
+
+
+@pytest.mark.parametrize('text, kind', [
+    ('[Render.Vulkan] <Critical> (shadPS4:GpuCommandProcessor) Shader binary info not found\n', 'shader error'),
+    ('[Debug] <Critical> (SimThread) signals.cpp:145 SignalHandler: Unhandled Exception code 0xc0000005 at 0x809a91a5\n',
+     'memory error'),
+    ('[Debug] <Critical> (Job) vk_scheduler.cpp:60 SubmitOutOfBand: Assertion Failed!\nDevice lost during submit\n',
+     'graphics device lost'),
+    ('[Debug] <Critical> signals.cpp:145 SignalHandler: Unhandled Exception code 0xe06d7363 at 0x7ff\nmore\n',
+     'emulator error'),
+    ('[Debug] <Critical> Unreachable code! Unhandled access violation at code address 0x1: Read address 0x8\n',
+     'memory error'),
+    ('[Debug] <Critical> SignalHandler: Unhandled Exception code 0xC000001D at 0x61d166b\n', 'bad instruction'),
+    ('[Debug] <Critical> image.cpp:128 Create: Assertion Failed!\n', 'emulator check failed'),
+    ('[Kernel] <Critical> something new\n', 'crash'),
+    ('[Loader] <Info> a normal game\n', ''),
+])
+def test_a_crash_is_named_in_words(text, kind):
+    assert CR.crash_kind('first line\n' + text) == kind
+    assert bool(CR.crash_line(text)) is bool(kind)
+
+
+def test_the_crash_line_is_the_first_one_without_its_end_of_line():
+    text = 'a\n[Debug] <Critical> one\n[Debug] <Critical> two\n'
+    assert CR.crash_line(text) == '[Debug] <Critical> one'
+
+
+def test_the_saves_the_game_mounted_are_named_once_each_in_order():
+    line = "[Kernel.Fs] <Info> (Loading Job 0) fs.cpp:160 Mount: Mounted '/savedata0' -> '{}'\n"
+    base = 'C:\\Users\\jdoe\\AppData\\Roaming\\shadPS4\\home\\1000\\savedata\\CUSA11126\\'
+    text = ''.join(line.format(base + n) for n in ('Profile0', 'RosterCustom0', 'Profile0', 'BEAPRO1'))
+    text += line.format('/home/jdoe/.local/share/shadPS4/home/1000/savedata/CUSA11126/SEASON0')
+    assert CR.saves_in(text) == 'Profile0, RosterCustom0, BEAPRO1, SEASON0'
+    assert CR.saves_in('no saves\n') == ''
+
+
+def test_collect_adds_the_more_values_typed_and_scrubbed(pc):
+    meta = CR.collect(None, None, '', more={'start': 'play', 'exit_code': 3, 'saves': 'jdoe save'})
+    assert meta['start'] == 'play' and meta['exit_code'] == 3 and meta['saves'] == '<user> save'
+
+
+def test_the_short_windows_name_of_the_home_folder_goes_too(monkeypatch):
+    """1.01 round F: Windows can name the home folder by its short 8.3 name (C:\\Users\\JOHNSM~1, as %TEMP% often
+    does), which shows most of the user name; the scrub matched the long name only."""
+    monkeypatch.setenv('USERPROFILE', 'C:\\Users\\John Smith')
+    monkeypatch.setattr(CR, '_short_path', lambda path: 'C:\\Users\\JOHNSM~1')
+    out = CR.scrub('temp C:\\Users\\JOHNSM~1\\AppData\\Local\\Temp\\x.tmp and c:/users/john smith/y')
+    assert 'JOHNSM' not in out and 'john smith' not in out.lower()
+    assert out == 'temp <home>\\AppData\\Local\\Temp\\x.tmp and <home>/y'
+
+
+def test_the_short_name_look_never_raises():
+    assert CR._short_path('') == '' and isinstance(CR._short_path('C:\\no\\such\\folder'), str)

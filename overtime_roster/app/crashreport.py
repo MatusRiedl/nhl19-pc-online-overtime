@@ -1,9 +1,10 @@
 """Opt-in crash and early-end reports (0.81.0, plan WP4). The server side is docs/notes/reports.md (POST /app/report,
 GET /app/report/wanted); the body is gzip of UTF-8 JSON {"v": 1, "reason", "meta", "log"}, a 'cpu' report (Check my
-CPU) also "attach": {"name", "b64"} (the server checks the four keys and keeps the rest as it came).
+CPU) also "attach": {"name", "b64"}, one from the Logs window (1.01) also "files": {name: text} (servers before 1.01
+check the four keys and keep the rest as it came).
 
-Nothing here is sent by itself: multiplayer_ctl asks for it (automatic only when the player opted in, the manual
-button always). scrub() takes out the player's own paths, names, addresses and e-mail addresses, and (own_secrets)
+Nothing here is sent by itself: multiplayer_ctl asks for it (automatic after a crash while reports are on: 1.01 turns
+them on unless the player said no, multiplayer_ctl.reports_on; the Logs window and the manual button always). scrub() takes out the player's own paths, names, addresses and e-mail addresses, and (own_secrets)
 the ShadNet Online IDs, passwords and tokens of users.json, before a log leaves the PC. Standard library only (plus the app's own small modules for the meta).
 """
 import base64
@@ -31,6 +32,20 @@ MAX_RAW = 20 << 20                      # the unpacked JSON, the server's limit
 META_KEYS, META_KEY, META_TEXT = 64, 40, 300
 SEND_TIMEOUT, WANT_TIMEOUT = 60, 8
 CRASH = re.compile(r'Unhandled Exception code 0x[0-9A-Fa-f]+')     # shadPS4's SignalHandler line (docs/notes/network-stats-crash.md)
+CRASH_LINE = re.compile(r'^.*(?:<Critical>|Unhandled Exception code 0x[0-9A-Fa-f]+).*$', re.MULTILINE)
+# what a crash was, in words, from its line or the log's last lines (Linux: "Unhandled access violation" is <Critical>)
+KINDS = ((re.compile(r'Shader binary info not found'), 'shader error'),
+         (re.compile(r'Device lost'), 'graphics device lost'),
+         (re.compile(r'Unhandled Exception code 0x[eE]06[dD]7363'), 'emulator error'),
+         (re.compile(r'Unhandled Exception code 0x[cC]0000005|Unhandled access violation'), 'memory error'),
+         (re.compile(r'Unhandled Exception code 0x[cC]000001[dD]'), 'bad instruction'),
+         (re.compile(r'Assertion Failed'), 'emulator check failed'))
+# the save folders the game mounted (shadPS4's fs.cpp Mount line), names only: which mode crashed (Franchise, Be a Pro)
+MOUNT = re.compile(r"Mounted '/savedata\d*' -> '[^'\r\n]*[\\/]savedata[\\/][^\\/'\r\n]+[\\/]([^\\/'\r\n]+)'")
+# several files in one report (1.01, plan C4: the server's FILES_MAX and FILE_NAME), each cut to its first and last lines
+FILES_MAX = 16
+FILE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')   # \Z, not $: no name ending in a newline
+FILE_HEAD, FILE_TAIL = 500, 3000
 GPU_ID = re.compile(r'Vulkan gpuId: (\d+)')
 DMEM_KEY = gamesetup.DMEM_KEY
 EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
@@ -47,12 +62,31 @@ class ReportError(Exception):
 
 # --- scrubbing -----------------------------------------------------------------------------------------------------
 
+def _short_path(path):
+    """Windows' short (8.3) name of `path` (C:\\Users\\JOHNSM~1, as %TEMP% often has it), or ''. Never raises."""
+    if sys.platform != 'win32' or not path:
+        return ''
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        n = ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, len(buf))
+        return buf.value if 0 < n < len(buf) else ''
+    except Exception:   # noqa: BLE001 (a look must never stop a report)
+        return ''
+
+
 def _home_pattern():
+    """The home folder by its name and (Windows) its short 8.3 name, any slashes, any case (1.01 round F)."""
     home = os.environ.get('USERPROFILE') or os.path.expanduser('~') or ''
-    parts = [p for p in re.split(r'[\\/]+', home) if p]
-    if not parts:
+    alts = []
+    for path in (home, _short_path(home)):
+        parts = [p for p in re.split(r'[\\/]+', path) if p]
+        alt = r'[\\/]+'.join(re.escape(p) for p in parts)
+        if alt and alt.casefold() not in (a.casefold() for a in alts):
+            alts.append(alt)
+    if not alts:
         return None
-    return re.compile(r'[\\/]+'.join(re.escape(p) for p in parts), re.IGNORECASE)
+    return re.compile('|'.join(f'(?:{a})' for a in sorted(alts, key=len, reverse=True)), re.IGNORECASE)
 
 
 def _word(name):
@@ -79,6 +113,9 @@ def _extra(text, extra):
         if placeholder == SECRET:
             if len(value) >= MIN_SECRET:
                 text = text.replace(value, SECRET)
+                quoted = json.dumps(value)[1:-1]        # as a JSON file writes it ("a\"b", "c\\d"): 1.01 review
+                if quoted != value:
+                    text = text.replace(quoted, SECRET)
         elif len(value) >= MIN_NAME:
             text = _word(value).sub(placeholder, text)
     return text
@@ -104,20 +141,31 @@ def _own_names(system=None, node=platform.node):
     return out
 
 
+# shadPS4's sign-in lines name the Online ID: "ConnectUser: ... signed in npid='X'", "HandleLoginReply: Logged in
+# npid='X'" (3-16 letters, digits, '-' or '_'; up to 32 taken)
+NPID = re.compile(r"(npid=')[^'\r\n<]{1,32}(')")
+
+
 def scrub(text, extra=()):
     """`text` with the player's home folder, user and computer names, e-mail addresses and IPv4 / IPv6 addresses
     replaced by <home>, <user>, <pc>, <email> and <ip>, and the `extra` (value, placeholder) pairs (own_secrets: the
-    ShadNet Online ID, password, ...) by theirs. Hex numbers (0x56ea4b0), times and version strings stay."""
+    ShadNet Online ID, password, ...) by theirs. Hex numbers (0x56ea4b0), times and version strings stay, except a
+    four-part version whose numbers are all 255 or less ("32.0.12.100"): it reads as an address and goes as <ip>
+    (1.01 reviews: no word before four numbers proves they are not an address)."""
     if not text:
         return text or ''
-    text = _extra(text, extra)
+    extra = list(extra or ())
+    at = [p for p in extra if isinstance(p, (tuple, list)) and p and isinstance(p[0], str) and '@' in p[0]]
+    text = _extra(text, at)                 # first, exactly: a password x@y.zz9Q is never cut into <email>9Q
+    text = EMAIL.sub('<email>', text)       # then: jdoe@mail.com goes whole, not as <name>@mail.com or <user>@mail.com
+    text = _extra(text, [p for p in extra if p not in at])
+    text = NPID.sub(r"\1<npid>\2", text)   # an Online ID shadPS4 logged, even one no users.json holds now (round D)
     home = _home_pattern()
     if home is not None:
         text = home.sub('<home>', text)
     for name, placeholder in _own_names():
         if len(name) >= MIN_NAME:
             text = _word(name).sub(placeholder, text)
-    text = EMAIL.sub('<email>', text)
     text = IPV4.sub('<ip>', text)
     return IPV6.sub(_ipv6, text)
 
@@ -146,6 +194,34 @@ def crashed(log_text, exit_code=None):
     return bool(CRASH.search(text) or launch.CRITICAL.search(text))
 
 
+def crash_line(log_text):
+    """The first crash line of a shadPS4 log (crashed()'s rule, without the exit code), at most META_TEXT chars; ''."""
+    m = CRASH_LINE.search(log_text or '')
+    return m.group(0).strip()[:META_TEXT] if m else ''
+
+
+def crash_kind(log_text):
+    """What the crash was, in words ('shader error', 'memory error', ...; 'crash' when the line says nothing known),
+    from its crash line or the log's last lines; '' when the log has no crash line."""
+    line = crash_line(log_text)
+    if not line:
+        return ''
+    tail = (log_text or '')[-20000:]
+    for pattern, words in KINDS:
+        if pattern.search(line) or pattern.search(tail):
+            return words
+    return 'crash'
+
+
+def saves_in(log_text):
+    """The save folders the game mounted, names only, in the order first seen ('Profile0, RosterCustom0'); ''."""
+    seen = []
+    for m in MOUNT.finditer(log_text or ''):
+        if m.group(1) not in seen:
+            seen.append(m.group(1))
+    return ', '.join(seen)
+
+
 # --- the meta ------------------------------------------------------------------------------------------------------
 
 def _value(v, extra=()):
@@ -163,12 +239,21 @@ def _meta(meta, extra=()):
 
 
 def own_secrets(emu):
-    """gamesetup.report_secrets of this emulator's user folder (the ShadNet Online IDs, passwords, ...), for scrub's
-    `extra`. [] when it cannot be read. Never raises."""
-    try:
-        return gamesetup.report_secrets(gamesetup.emu_user_dir(emu)) if emu else []
-    except Exception:   # noqa: BLE001 (a look must never stop a report)
-        return []
+    """gamesetup.report_secrets (the ShadNet Online IDs, passwords, ...) of this emulator's user folder and of
+    shadPS4's own folder (appdata), each pair once, for scrub's `extra`. Every report, kept game log and Logs zip takes
+    out the same set (1.01 round D: a portable emulator's automatic report carried the Online ID kept only in shadPS4's
+    folder). [] when neither can be read. Never raises."""
+    out = []
+    for where in ((lambda: gamesetup.emu_user_dir(emu)) if emu else None, gamesetup.appdata_dir):
+        if where is None:
+            continue
+        try:
+            for pair in gamesetup.report_secrets(where()):
+                if pair not in out:
+                    out.append(pair)
+        except Exception:   # noqa: BLE001 (a look must never stop a report)
+            pass
+    return out
 
 
 def _sha256_file(path):
@@ -191,10 +276,11 @@ def _dmem(user_dir):
         return None
 
 
-def collect(emu, game_dir, log_text='', ext=None, match=None):
+def collect(emu, game_dir, log_text='', ext=None, match=None, more=None):
     """The meta of a report about this PC and the game that just ran: app version, emulator (exe sha, revision,
     vblank and neo, dmem, GPU id), CPU name and maker, AMD math key, the Cross-CPU check, the game's online version,
-    the player's ShadNet id (ext) and the match id. Unknown values are '?' or None. Never raises."""
+    the player's ShadNet id (ext) and the match id, then `more` ({key: value}: how the game was started, its exit
+    code, the saves it used). Unknown values are '?' or None. Never raises."""
     out = {'app_version': VERSION, 'emu_sha256': '?', 'emu': '?', 'timing': '?', 'dmem': None, 'gpu_id': None,
            'cpu': '?', 'cpu_vendor': '?', 'amd_math': None, 'cross_cpu': '?', 'cross_why': '', 'online': '?',
            'ext': ext if isinstance(ext, int) and not isinstance(ext, bool) else None,
@@ -226,19 +312,36 @@ def collect(emu, game_dir, log_text='', ext=None, match=None):
                 out['cross_cpu'], out['cross_why'] = boot['state'], boot.get('why', '')
         except Exception:   # noqa: BLE001
             pass
+    for key, v in (more or {}).items():
+        out[key] = v
     return _meta(out)
 
 
-def build(reason, log_text, meta, extra=(), attach=None):
+def _files(files, extra):
+    """{name: text} of at most FILES_MAX files with a name the server takes, each cut to FILE_HEAD + FILE_TAIL lines and
+    scrubbed; others are left out."""
+    out = {}
+    for name, text in (files or {}).items():
+        if len(out) >= FILES_MAX:
+            break
+        if isinstance(name, str) and FILE_NAME.match(name) and isinstance(text, str):
+            out[name] = scrub(_cut(text.splitlines(), FILE_HEAD, FILE_TAIL), extra)
+    return out
+
+
+def build(reason, log_text, meta, extra=(), attach=None, files=None):
     """The gzip body of one report. The log is cut to HEAD_LINES + TAIL_LINES, scrubbed (with `extra`, see scrub), and
     cut further when the gzip body would pass MAX_BODY (or the JSON MAX_RAW). attach: (file name, bytes) of a file
     that holds no personal data (Check my CPU's result zip), sent whole as base64 under 'attach', never scrubbed (a
-    replacement would break it); the server keeps the body as it came."""
+    replacement would break it); the server keeps the body as it came. files: {name: text} of more text files (the
+    Logs window: the app's logs, NHL 19's settings, the system), each cut and scrubbed (_files); when the body is too
+    big the last files go first, then the log is cut further."""
     if reason not in REASONS:
         raise ValueError(f'unknown report reason {reason!r}')
     lines = (log_text or '').splitlines()
     extra = list(extra or ())
     clean = _meta(meta or {}, extra)
+    more = _files(files, extra)
     # a result zip is LZMA already: its body is about its own size (a CPU with three core types: about 1.2 MB)
     if attach is not None and len(attach[1]) > MAX_BODY:
         raise ReportError('The file is too big to send.')
@@ -251,10 +354,16 @@ def build(reason, log_text, meta, extra=(), attach=None):
     head, tail = HEAD_LINES, TAIL_LINES
     while True:
         doc = {'v': 1, 'reason': reason, 'meta': clean, 'log': scrub(_cut(lines, head, tail), extra), **added}
+        if more:
+            doc['files'] = more
         raw = json.dumps(doc, ensure_ascii=False).encode('utf-8')
         body = gzip.compress(raw, 9)
         if len(body) <= MAX_BODY and len(raw) < MAX_RAW:
             return body
+        if more:
+            more.pop(next(reversed(more)))      # the last file first: the log stays whole as long as it can
+            clean['files_left_out'] = clean.get('files_left_out', 0) + 1    # so the server's copy says so
+            continue
         if head == 0 and tail == 0:
             if added:       # the file alone does not fit: say so here, not as the server's 413
                 raise ReportError('The file is too big to send.')

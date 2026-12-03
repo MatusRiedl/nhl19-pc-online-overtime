@@ -38,10 +38,10 @@ MIN_AGE = 14
 COPY_LEAGUES = (10, 23)     # International, Pro-Am (labels.LEAGUES): the game's own copies of club players
 LETTERS = ('', 'C', 'A')
 ORDER = ('first', 'last', 'num', 'pos', 'shoots', 'captain', 'born', 'country', 'height', 'weight', 'salary',
-         'years', 'twoway')
+         'years', 'twoway', 'tier')
 WORDS = {'first': 'first name', 'last': 'last name', 'num': 'number', 'pos': 'position', 'shoots': 'shoots',
          'captain': 'letter', 'born': 'born', 'country': 'country', 'height': 'height', 'weight': 'weight',
-         'salary': 'cap hit', 'years': 'contract years', 'twoway': 'deal'}
+         'salary': 'cap hit', 'years': 'contract years', 'twoway': 'deal', 'tier': 'potential'}
 _EXPANSION = weakref.WeakKeyDictionary()    # session -> ((history length, newest change), carries the extra season)
 POS_ORDER = {p: i for i, p in enumerate(L.POSITIONS)}
 DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
@@ -274,11 +274,13 @@ def values(s, clock, pi):
         'salary': round(b['contractdollars'] * L.CONTRACT_UNIT / 1e6, 3),
         'years': office.years_left(b, expansion(s)), 'twoway': 1 if b.get('contractis2way') else 0,
         'ratings': {f: ai[f] for f in keys} if ai else {},
+        'tier': ai['growthtier'] if ai and 'growthtier' in ai else None,     # None: his table has no growth tier
     }
 
 
-def shown(key, v):
-    """A card value as words ('#93', '188 cm', 'C')."""
+def shown(key, v, position=None):
+    """A card value as words ('#93', '188 cm', 'C'); a potential by the game's name for his position when it is
+    given ('Top 9 F'), else in words for any position ('NHL middle')."""
     if key == 'captain':
         return LETTERS[v] if v in (1, 2) else 'no letter'
     if key == 'country':
@@ -293,6 +295,9 @@ def shown(key, v):
         return f'#{v}'
     if key == 'twoway':
         return 'two-way' if v else 'one-way'
+    if key == 'tier':
+        names = L.GROWTH_WORDS if position is None else L.growth_names(position)
+        return names[v] if isinstance(v, int) and 0 <= v < len(names) else str(v)
     return str(v)
 
 
@@ -430,6 +435,16 @@ def check(s, clock, pi, typed):
                 bad(key, f'Contract years: 0-{YEARS_MAX}.')
             else:
                 take(key, n)
+        elif key == 'tier':
+            if raw is None or raw == '':
+                continue
+            n = _whole(raw)
+            if now['tier'] is None:
+                bad(key, 'His roster row keeps no potential.')
+            elif n is None or not 0 <= n < len(L.GROWTH_WORDS):
+                bad(key, 'Pick a potential in the list.')
+            else:
+                take(key, n)
         elif key == 'twoway':
             n = 1 if raw in (True, 1, '1', 'two-way') else 0 if raw in (False, 0, '0', 'one-way', None) else None
             if n is None:
@@ -439,6 +454,8 @@ def check(s, clock, pi, typed):
     labels = {f: label for g in rating_groups(s, b) for f, label in g['items']}
     table, _row, _ai = s.ai(b)
     for f, raw in ((v.get('ratings') or {}) if isinstance(v.get('ratings'), dict) else {}).items():
+        if f in L.RETIRED_RATINGS and f not in now['ratings']:
+            continue        # 1.00's Overall (stored) and Potential boxes: an old page or kept edit changes nothing
         label = labels.get(f) or L.rating_label(f)
         if f not in now['ratings']:
             bad(f'ratings.{f}', f'{label} is not his rating.')
@@ -500,6 +517,9 @@ def write(s, clock, pi, changes, setter, model=None):
         setter(BIOS, brow, 'contractlength', stored_years(s, b, new['years'], dollars))
     if 'twoway' in new:
         setter(BIOS, brow, 'contractis2way', new['twoway'])
+    if 'tier' in new:
+        table, arow, _ai = s.ai(s.rows[BIOS][brow])
+        setter(table, arow, 'growthtier', new['tier'])
     if 'captain' in new:
         if new['captain'] == CAPTAIN:      # one C per team: the old captain gets no letter
             for mate, _n, letter in mates(s, pi, sea):
@@ -524,11 +544,13 @@ def write(s, clock, pi, changes, setter, model=None):
     return lost
 
 
-def change_words(changes):
-    """['number #93 to #94', 'speed 85 to 88'] (two ratings or more: 'N ratings')."""
+def change_words(changes, position=None, before=None):
+    """['number #93 to #94', 'speed 85 to 88'] (two ratings or more: 'N ratings'); `position` names a potential, the
+    old one by `before` (his position before the change) when it is given."""
     plain_ones = [(k, o, n) for k, o, n in changes if not k.startswith('ratings.')]
     rated = [(k, o, n) for k, o, n in changes if k.startswith('ratings.')]
-    words = [f'{WORDS[k]} {shown(k, o)} to {shown(k, n)}' for k, o, n in plain_ones]
+    was = position if before is None else before
+    words = [f'{WORDS[k]} {shown(k, o, was)} to {shown(k, n, position)}' for k, o, n in plain_ones]
     if len(rated) == 1:
         k, o, n = rated[0]
         words.append(f'{L.rating_label(k[len("ratings."):]).lower()} {o} to {n}')

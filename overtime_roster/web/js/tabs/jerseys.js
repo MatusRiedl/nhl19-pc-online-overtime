@@ -13,6 +13,10 @@ export const tip = 'Click a colour to change it on every jersey, or change a tea
 const bg = (h) => ({ background: `#${h}` });
 const poss = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 const recolour = (from, to) => call('gear_recolour', { [from]: to });
+const leaveOut = (from, names) => call('gear_pieces', from, names);
+// a gear row's colour after Apply on one figure part: the new colour, unless the row's change leaves that piece out
+// (r.parts: the parts it covers, null for all; 1.01, P6)
+const after = (r, part) => (!r.parts || r.parts.includes(part) ? r.to : r.from);
 const teamColour = (slot, to) => call('gear_team_colour', slot, to);
 const WHERE = "In NHL 19 the Primary colour is the team's colour in the menus: the glow behind it on team select and game setup, the header band of Edit Player and Edit Lines, and its bars on the pause screen.";
 const UNSEEN = 'Not seen in game: a place where NHL 19 shows the Secondary or Third colour, besides the gear that wears it. The scoreboard keeps its own look.';
@@ -96,7 +100,7 @@ function Gear({ fig, part, slot = 0, d }) {
   if (slot === 2 && keys.length < 3) return null;
   const key = keys.length > slot ? keys[slot] : keys[0];
   const row = key && fig.palette.find((r) => r.from === key);
-  const fill = row ? `#${fig.mode === 'now' ? row.from : row.to}` : `#${FALLBACK}`;
+  const fill = row ? `#${fig.mode === 'now' ? row.from : after(row, part)}` : `#${FALLBACK}`;
   return html`<path d=${d} class=${cls('jg-edge', fig.lit && key === fig.lit && 'lit')} fill=${fill}
     data-part=${part} data-key=${key || ''}/>`;
 }
@@ -162,7 +166,7 @@ function Legend({ fig, jersey }) {
     const keys = (jersey && jersey.parts[part]) || [];
     const got = keys.map((k) => fig.palette.find((r) => r.from === k)).filter(Boolean);
     return html`<${Fragment} key=${part}><span class="jg-lk">${name}</span><span class="jg-lv">${got.length
-      ? got.map((r, i) => html`<span key=${i} class="jg-lsw"><i class="jg-sw small" style=${bg(fig.mode === 'now' ? r.from : r.to)}></i>${r.name}${i < got.length - 1 ? ' · ' : ''}</span>`)
+      ? got.map((r, i) => html`<span key=${i} class="jg-lsw"><i class="jg-sw small" style=${bg(fig.mode === 'now' ? r.from : after(r, part))}></i>${r.name}${i < got.length - 1 ? ' · ' : ''}</span>`)
       : html`<span class="faint">none</span>`}</span><//>`;
   })}</div>`;
 }
@@ -173,6 +177,14 @@ function GearRow({ r, s, nJerseys, lit, setLit, backOne }) {
   const worn = Object.entries(r.worn || {});
   const off = r.pieces.filter((p) => !(r.worn && p in r.worn));    // in gear rows no jersey here wears
   const shades = r.shades.length > 1 ? `${r.shades.length} shades` : '';
+  // once the row changes, its pieces are switches: a piece switched off keeps its colour (1.01, P6)
+  const on = (p) => !r.only || r.only.includes(p);
+  const flip = (p) => leaveOut(r.from, r.pieces.filter((q) => (q === p ? !on(q) : on(q))));
+  const chip = (piece, tip, faint) => (r.changed
+    ? html`<button type="button" key=${piece} class=${cls('jg-chip', 'tog', !on(piece) && 'out', faint && 'faint')}
+        aria-pressed=${on(piece) ? 'true' : 'false'} aria-label=${`${piece} takes #${r.to}`} onClick=${() => flip(piece)} data-tip-h=${piece}
+        data-tip=${`${tip} ${on(piece) ? `Click to leave the ${piece.toLowerCase()} as it is.` : `Left as it is. Click to give it #${r.to} too.`}`}>${piece}</button>`
+    : html`<span key=${piece} class="jg-chip" data-tip-h=${piece} data-tip=${tip}>${piece}</span>`);
   return html`<div class=${cls('jg-row', r.changed && 'changed', lit === r.from && 'lit')}
       onMouseEnter=${() => setLit(r.from)} onMouseLeave=${() => setLit('')}>
     <div class="jg-name">
@@ -199,10 +211,10 @@ function GearRow({ r, s, nJerseys, lit, setLit, backOne }) {
     <button type="button" class="btn small jg-back" disabled=${!r.changed} onClick=${() => backOne(r)}
       data-tip=${`Back to ${r.name.toLowerCase()} #${r.from}, the roster's colour.`}>Back</button>
     <div class="jg-worn-line"><span class="jg-lbl">Worn on</span>
-      ${worn.length ? worn.map(([piece, labels]) => html`<span key=${piece} class="jg-chip"
-          data-tip-h=${piece} data-tip=${`${piece} in ${r.name}: ${labels.length === nJerseys ? 'every jersey' : labels.join(', ')}.`}>${piece}</span>`)
+      ${worn.length ? worn.map(([piece, labels]) => chip(piece, `${piece} in ${r.name}: ${labels.length === nJerseys ? 'every jersey' : labels.join(', ')}.`))
         : html`<span class="jg-off" data-tip-h="Not on these jerseys" data-tip=${OFF_TIP}>none of these jerseys</span>`}
-      ${off.length ? html`<span class="jg-off" data-tip-h="Gear these jerseys don't wear" data-tip=${OFF_TIP}>${worn.length ? 'also on other gear' : 'only on other gear'}: ${off.join(', ').toLowerCase()}</span>` : ''}</div>
+      ${off.length ? html`<span class="jg-off" data-tip-h="Gear these jerseys don't wear" data-tip=${OFF_TIP}>${worn.length ? 'also on other gear' : 'only on other gear'}${r.changed ? ':' : `: ${off.join(', ').toLowerCase()}`}</span>` : ''}
+      ${off.length && r.changed ? off.map((p) => chip(p, `${p} of the gear sets the retro jerseys wear (not in the preview).`, true)) : ''}</div>
   </div>`;
 }
 
@@ -211,7 +223,7 @@ function Worn({ s, pick, jersey, mode }) {
   if (!s.jerseys || !s.jerseys.length) return null;
   const sw = (j, part) => (j.parts[part] || []).map((k, i) => {
     const row = s.palette.find((r) => r.from === k);
-    return html`<i key=${i} class="jg-sw small" style=${bg(row ? (mode === 'now' ? row.from : row.to) : FALLBACK)}></i>`;
+    return html`<i key=${i} class="jg-sw small" style=${bg(row ? (mode === 'now' ? row.from : after(row, part)) : FALLBACK)}></i>`;
   });
   return html`<div class="jg-wj">${s.jerseys.map((j, i) => html`<button type="button" key=${j.label}
       class=${cls('jg-wcard', i === jersey && 'on')} onClick=${() => pick(i)}
@@ -342,7 +354,7 @@ export default function Jerseys() {
             <div class="jg-sec-head"><span class="jg-h caps">Gear colours</span>
               <span class="faint jg-aside">${s.palette.length} ${s.palette.length === 1 ? 'colour' : 'colours'} on every jersey</span>
               <span class="jg-info" tabindex="0" data-tip="The colours on this team's helmets, gloves and goalie gear, across all its jerseys, most used first. Change a row and every piece in that colour changes together, so the gear keeps its design in new colours.">i</span></div>
-            <p class="jg-lead">Pick a team colour, or <i>Any colour...</i> for the full picker. <i>Back</i> undoes a row. Hover a row and its pieces light up on the figures.</p>
+            <p class="jg-lead">Pick a team colour, or <i>Any colour...</i> for the full picker. <i>Back</i> undoes a row. Hover a row and its pieces light up on the figures. Once a row changes, click a piece under <i>Worn on</i> to leave it as it is.</p>
             <div class="jg-rows">${s.palette.map((r) => html`<${GearRow} key=${r.from} r=${r} s=${s} nJerseys=${list.length}
                 lit=${lit} setLit=${setLit} backOne=${backOne}/>`)}</div>
           </section>

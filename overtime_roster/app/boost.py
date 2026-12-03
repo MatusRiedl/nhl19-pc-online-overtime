@@ -96,10 +96,13 @@ def build_of(exe):
 
 def remove_retired():
     """Remove Overtime Native v1's folder (the app's own copy) once no shadPS4 runs. Returns 'removed', 'running' (tried
-    again at the next start) or '' (nothing there). Raises OSError: the caller logs it and the start goes on."""
+    again at the next start), 'kept' (a `user` folder is in it: a player's portable saves and sign-in, never deleted;
+    1.00.0 report) or '' (nothing there). Raises OSError: the caller logs it and the start goes on."""
     folder = os.path.join(paths.app_home(), *RETIRED_FOLDER)
     if not os.path.isdir(folder):
         return ''
+    if os.path.exists(os.path.join(folder, 'user')):
+        return 'kept'
     if overlay.emulator_running():
         return 'running'
     shutil.rmtree(folder)

@@ -42,7 +42,7 @@ def open_file(path, popen=subprocess.Popen):
 
 
 class WebHost:
-    def __init__(self, meta=None):
+    def __init__(self, meta=None, disk=True):
         self.meta = dict(meta or {})
         self.sources = {}  # slice name -> snapshot()
         self.transports = []  # callables taking the JSON text of one message
@@ -55,6 +55,9 @@ class WebHost:
         self._pushing = False
         self._seq = 0           # the last message's (first() and take() count up under _lock)
         self.picker = None  # (folder, start, kinds) -> path, '' when cancelled; None: no window to show one in
+        self.disk = disk    # the Details lines also go to logs/app.log (jobs.app_log)
+        if disk:
+            jobs.app_log((), start=True)
 
     def register(self, name, snapshot):
         self.sources[name] = snapshot
@@ -85,6 +88,8 @@ class WebHost:
             self.lines.extend(lines)
             if len(self.lines) > KEEP_LINES:
                 del self.lines[:len(self.lines) - KEEP_LINES]
+        if self.disk:
+            jobs.app_log(lines)
         self._wake_quick.set()
 
     def send(self, event, payload=None):

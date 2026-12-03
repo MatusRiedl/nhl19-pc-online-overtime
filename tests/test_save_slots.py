@@ -115,6 +115,75 @@ def test_pipeline_puts_roster_keys_right(session, game, tmp_path):
 
 
 @pytest.mark.game
+def test_a_saved_roster_gets_seattles_centre_ice_as_the_patch_serves_it(session, game, tmp_path):
+    """1.01, P2 (a 1.00.0 report: Seattle's centre ice blank in a roster saved before v0.97.0): the file written gets the
+    served default's Seattle rows; the open roster's tables stay as they are (no edit nobody made)."""
+    from overtime_core import tdb, teams as T
+    saves = tmp_path / 'saves'
+    _template_save(str(saves))
+
+    def rows(db):
+        t = db[T.TEAMS]
+        i = next(i for i in range(t.count) if t.get(i, 'index') == T.SEATTLE_PLAY_NOW)
+        return {f: t.get(i, f) for f in T.CENTER_ICE_OWN}
+    assert rows(session.db) == T.CENTER_ICE_CUSTOM                 # the stock default: the custom ring
+    lines = []
+    out = install.run(session, game, install.TARGET_SAVE, 'Ice', str(saves), str(tmp_path / 'exports'),
+                      log=lines.append, seattle_ice=True)
+    assert out.ok, out.lines
+    written = tdb.Database.parse(savegame.read(out.folder).db_bytes, game.schema())
+    assert rows(written) == T.CENTER_ICE_OWN and rows(session.db) == T.CENTER_ICE_CUSTOM
+    assert any("Seattle's centre ice: 2 team rows on its own logo" in x for x in lines)
+    lines.clear()
+    out = install.run(session, game, install.TARGET_SAVE, 'Left', str(saves), str(tmp_path / 'exports'),
+                      log=lines.append)                            # unknown (no default served): left as it is
+    assert rows(tdb.Database.parse(savegame.read(out.folder).db_bytes, game.schema())) == T.CENTER_ICE_CUSTOM
+    assert not any('centre ice' in x for x in lines)
+
+
+@pytest.mark.game
+def test_a_saved_roster_wears_seattles_kit_as_the_patch_serves_it(session, game, tmp_path):
+    """1.01 (owner's test 12-03: Play Now's Seattle in plain black with no crest, from a roster 1.00.0 saved on 11-28):
+    every Overtime default has Seattle's jerseys on art 900, a saved roster kept the game's art 1000 (the Creation Zone
+    recolour). The file written gets the served default's kit; the open roster's tables stay as they are."""
+    from overtime_core import tdb, teams as T
+    saves = tmp_path / 'saves'
+    _template_save(str(saves))
+    schema = game.schema()
+
+    def arts(db):
+        out = {}
+        for name, team in T.SEATTLE_KIT:
+            t = db[schema.by_name(name).short]
+            out[name] = [t.get(i, 'teamartid') for i in range(t.count) if t.get(i, 'teamid') == team]
+        return out
+    stock = {name: [T.TEMPLATE_ART] * 3 for name, _ in T.SEATTLE_KIT}
+    assert arts(session.db) == stock                               # the stock default: the blank kit
+    lines = []
+    out = install.run(session, game, install.TARGET_SAVE, 'Kit', str(saves), str(tmp_path / 'exports'),
+                      log=lines.append, seattle_kit=T.SEATTLE_KIT_ART)
+    assert out.ok, out.lines
+    written = tdb.Database.parse(savegame.read(out.folder).db_bytes, game.schema())
+    assert arts(written) == {name: [T.SEATTLE_KIT_ART] * 3 for name, _ in T.SEATTLE_KIT}
+    assert arts(session.db) == stock and not session.history
+    assert any(f"Seattle's kit: 6 jersey rows on art {T.SEATTLE_KIT_ART}" in x for x in lines)
+    lines.clear()
+    out = install.run(session, game, install.TARGET_SAVE, 'Left', str(saves), str(tmp_path / 'exports'),
+                      log=lines.append)                            # unknown (no default served): left as it is
+    assert arts(tdb.Database.parse(savegame.read(out.folder).db_bytes, game.schema())) == stock
+    assert not any("Seattle's kit" in x for x in lines)
+    lines.clear()       # the roster file for a server holds the rosterupdate tables only: no customteamjerseys (review)
+    out = install.run(session, game, install.TARGET_EXPORT, 'Export', '', str(tmp_path / 'x'), log=lines.append,
+                      seattle_kit=T.SEATTLE_KIT_ART)
+    assert out.ok, out.lines
+    with open(os.path.join(out.folder, 'roster_h2h.db'), 'rb') as f:
+        t = tdb.Database.parse(f.read(), schema)[schema.by_name(T.STOCK_JERSEYS).short]
+    assert [t.get(i, 'teamartid') for i in range(t.count) if t.get(i, 'teamid') == T.SEATTLE_PLAY_NOW] ==         [T.SEATTLE_KIT_ART] * 3
+    assert any(f"Seattle's kit: 3 jersey rows on art {T.SEATTLE_KIT_ART}" in x for x in lines)
+    assert arts(session.db) == stock
+
+
+@pytest.mark.game
 def test_pipeline_refuses_keys_it_cannot_put_right(session, game, tmp_path):
     saves = tmp_path / 'saves'
     _template_save(str(saves))

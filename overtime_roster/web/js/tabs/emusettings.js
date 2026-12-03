@@ -268,6 +268,12 @@ export function pretty(combo) {
   }).join(' + ');
 }
 
+// 1.01, S4 (a 1.00.0 question: "how do i L2"): the two triggers' keys in words, read from the bindings shown
+export function triggers(m) {
+  const keys = (o) => ((m.bindings && m.bindings[o]) || []).map(pretty).join(' or ') || 'no key yet';
+  return `L2 is ${keys('l2')}, R2 is ${keys('r2')}.`;
+}
+
 export function Keyboard({ onClose }) {
   const [data, setData] = useState(null);
   const [m, setM] = useState(null);
@@ -378,8 +384,8 @@ export function Keyboard({ onClose }) {
       <${Button} kind="primary" disabled=${busy || !!grab} onClick=${() => save(true)}>Save<//>`}>
     ${!m ? html`<p class="emu-wait">${msg ? '' : 'Reading the bindings...'}</p>` : html`
       <p class="emu-file">Click a slot, then press a key, a combination (up to 3 keys) or a mouse button. Right-click a
-        slot to clear it. Overtime presses the letter or digit on Cross to start online matches, so keep one there.
-        File: <code>${data.path}</code></p>
+        slot to clear it. Overtime presses the letter or digit on Cross to start online matches, so keep one there.${' '}
+        ${triggers(m)} File: <code>${data.path}</code></p>
       <div class="emu-cols">
         <section class="emu-group"><h4>Buttons and sticks</h4>
           <div class="emu-keys">

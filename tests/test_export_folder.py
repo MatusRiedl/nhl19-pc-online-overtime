@@ -171,3 +171,58 @@ def test_a_saved_roster_carries_the_photos_by_person(session, game, tmp_path):
     w = tdb.Database.parse(rs.db_bytes, game.schema())[art.BIOS]
     assert (w.get(row, 'artid'), w.get(row, 'hasportrait')) == (art.YOURS_ARTIDS.start, 1)
     assert (t.get(row, 'artid'), t.get(row, 'hasportrait'), session.db.digest()) == before
+
+
+def test_a_made_player_gets_the_photo_served_when_his_roster_is_saved(session, game, tmp_path):
+    """P9 (Discord 12-01): a player made in the app showed the pack's photo on his card, a generic face in NHL 19.
+    He lives only in his saved roster (Patch's default roster never had him), so his photo is the Save's work: a Save
+    with his person served gives his bio the photo's art id and the flag, whatever art id he was made with. With nothing
+    served, the Save leaves the generic face (the order of Save and draw: test_update_go's one-press tests)."""
+    from overtime_core import art, clubdata, newplayer
+    edm = 11        # Edmonton, as test_newplayer
+    pi, gid, _plan = newplayer.create(session.db, 'Made', 'Prospect', 'C', 'L', '2006-03-04', edm)
+    t = session.db[art.BIOS]
+    row = next(i for i in range(t.count) if t.get(i, 'game_id') == gid)
+    made_artid = t.get(row, 'artid')
+    assert made_artid in newplayer.U.NEW_ARTIDS and t.get(row, 'hasportrait') == 0
+    person = [clubdata._key('Made', 'Prospect'), 2006, 3, 4, art.PEOPLE_ARTIDS.start + 7]
+
+    def saved(name, portraits):
+        out = install.run(session, game, install.TARGET_FOLDER, name, str(tmp_path / 'no-saves'),
+                          str(tmp_path / name / 'exports'), log=lambda *a: None, portraits=portraits)
+        assert out.ok, out.lines
+        rs = savegame.read(os.path.join(out.folder, howto.DATA_DIR, *howto.SAVE_PARTS, 'RosterCustom0'))
+        w = tdb.Database.parse(rs.db_bytes, game.schema())[art.BIOS]
+        hit = next(i for i in range(w.count) if w.get(i, 'game_id') == gid)
+        return w.get(hit, 'artid'), w.get(hit, 'hasportrait')
+
+    assert saved('Served', ({art.PORTRAIT.format(person[4])}, [person])) == (person[4], 1)
+    assert saved('Before', (set(), [])) == (made_artid, 0)        # nothing served yet: the generic face
+    assert (t.get(row, 'artid'), t.get(row, 'hasportrait')) == (made_artid, 0)    # the open roster keeps its own
+
+
+def test_a_failed_photo_restore_still_puts_back_seattles_rows(session, game, tmp_path, monkeypatch):
+    """1.01 round C review: install.run put back the photos' bios table first and Seattle's team rows after it in the
+    same finally; a raise in the first left the open roster's Seattle rows changed. Each is put back on its own now."""
+    from overtime_core import art, clubdata, tdb
+    t = session.db[art.BIOS]
+    row = next(i for i in range(t.count) if (t.get(i, 'firstname'), t.get(i, 'lastname')) == ('Connor', 'McDavid'))
+    person = [clubdata._key('Connor', 'McDavid'), art.YEAR_BASE + t.get(row, 'year'), t.get(row, 'month') + 1,
+              t.get(row, 'day') + 1, art.YOURS_ARTIDS.start]
+    before = session.db.digest()
+    real = tdb.Table.restore
+
+    def restore(self, state):
+        real(self, state)
+        if self.name == art.BIOS:
+            raise RuntimeError('bios restore failed')
+    monkeypatch.setattr(tdb.Table, 'restore', restore)
+    logs = []
+    try:
+        install.run(session, game, install.TARGET_FOLDER, 'Ring', str(tmp_path / 'no-saves'),
+                    str(tmp_path / 'home' / 'exports'), log=logs.append,
+                    portraits=({art.PORTRAIT.format(art.YOURS_ARTIDS.start)}, [person]), seattle_ice=True)
+    except RuntimeError:
+        pass
+    assert any("Seattle's centre ice:" in str(m) for m in logs)     # the rows were moved in the file being built
+    assert session.db.digest() == before

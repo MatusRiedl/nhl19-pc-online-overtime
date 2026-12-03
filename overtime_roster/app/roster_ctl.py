@@ -373,7 +373,8 @@ class RosterCtl(Part):
                 'edited': list(dict.fromkeys(k for it in mine for k in it['keys'])),
                 'rating_groups': [{'title': g['title'], 'items': g['items']} for g in RC.rating_groups(s, b)],
                 'choices': {'positions': ['G'] if goalie else list(L.SKATER_POSITIONS), 'countries': countries,
-                            'letters': [[0, 'None'], [1, 'C'], [2, 'A']]},
+                            'letters': [[0, 'None'], [1, 'C'], [2, 'A']],
+                            'tiers': [[n, name] for n, name in enumerate(L.growth_names(b['position']))]},
                 'locked': {'captain': 'A free agent has no letter.' if free else ''},
                 'face': {'text': f"Generic head {face['head']}" if generic else f"His own face (head {face['head']})",
                          'colours': f"Skin {face['skin']} · eyes {face['eyes']}", 'generic': generic,
@@ -515,11 +516,13 @@ class RosterCtl(Part):
         ident = myedits.identity(s, clock, pi)
         rated = any(k.startswith('ratings.') for k, _o, _n in changes)
         _, b = s.bio(pi)
+        pos0 = b['position']                   # an old potential by the names of the position he had
         table, _r, _ai = s.ai(b)
         model = self.ctl.editors._model(s, table) if rated and table else None
         ch, lost = s.edit(f'Edit {before}', lambda setter: RC.write(s, clock, pi, changes, setter, model))
         who = self.who(s, pi)
-        words = RC.change_words(changes)
+        pos = s.bio(pi)[1]['position']         # after the change: a potential by his position's names
+        words = RC.change_words(changes, pos, pos0)
         now = self.ovr_of(s, pi)
         if now != ovr:
             words.append(f'overall {ovr} to {now}')
@@ -528,7 +531,7 @@ class RosterCtl(Part):
             if k.startswith('ratings.'):
                 ch.details.append((f'{who}: {L.rating_label(k[len("ratings."):]).lower()}', old, new))
             else:
-                ch.details.append((f'{who}: {RC.WORDS[k]}', RC.shown(k, old), RC.shown(k, new)))
+                ch.details.append((f'{who}: {RC.WORDS[k]}', RC.shown(k, old, pos0), RC.shown(k, new, pos)))
         self.note(ch, pi, 'card', RC.change_short(changes), [k for k, _o, _n in changes], ident)
         return ch, words
 

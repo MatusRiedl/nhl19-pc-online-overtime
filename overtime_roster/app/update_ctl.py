@@ -418,10 +418,35 @@ class UpdateCtl(Part):
         if why:
             c.say(why, 'caution')
             return {'error': why}
-        return c.shell.ask_unsaved('run the update', go=self._go_on)
+        # the unsaved question first (1.01 round C review): its Save first asks about a game change itself, as a Save,
+        # and marks the file it wrote, so the game question after it comes only when nothing was saved
+        return c.shell.ask_unsaved('run the update', go=lambda: self.over_game_changes(
+            c.parts['rosters'].open_roster(), self._go_on))
+
+    def over_game_changes(self, roster, go):
+        """Go and Patch's one press write the update over the open save: when NHL 19 saved it after Overtime opened
+        it (1.01, F1), the player says first whether to bring in the game's moves or write over them. go() otherwise."""
+        c = self.ctl
+        with c.lock:                # save_view and the open save's print are read under the lock (1.01 review)
+            changed = roster is not None and self.save_view(roster)['mode'] == 'update' and \
+                c.parts['rosters'].game_changed(roster.get('id'))
+        if not changed:
+            return go()
+        name = roster.get('name') or roster.get('id')
+        c.host.log(f"Update: {roster.get('id')} was saved in NHL 19 after Overtime opened it; asked before writing over it")
+        c.shell.ask('NHL 19 changed this roster', [
+            f'{name} was saved in NHL 19 after Overtime opened it, so it holds moves or edits made in the game.',
+            "The update would be saved over them; the game's version would stay only in the backup.",
+            'Bring in game moves takes the moves made in the game into this roster first. Then update. Only the moves '
+            "you tick come over: ratings, names, numbers, lines and moves left out are replaced by Overtime's."],
+            [('Bring in game moves', 'moves', 'primary'), ('Update over it', 'go', 'danger'),
+             ('Go back', 'back', 'plain')],
+            {'moves': lambda: c.parts['trade'].import_pick(roster['id']), 'go': go})
+        return None
 
     def _go_on(self):
-        """After the question: Save first saved the edits (nothing is left to drop); Lose them drops them."""
+        """After the questions: Save first saved the edits (nothing is left to drop); Lose them drops them here, so
+        Lose them and then Go back at the game question keeps them (nothing ran)."""
         self.drop_edits()
         return self.start_go()
 
@@ -508,6 +533,17 @@ class UpdateCtl(Part):
             self._step(1, f"Planning: {sm['moves']} move, {sm['new']} new, {sm['releases']} leave...")
             self._upd_step('plan', 'ok', f"{sm['stay']} stay, {sm['moves']} move, {sm['new']} new, "
                                          f"{sm['releases']} leave")
+            serving = None if served is None else bool(served.get('photos'))
+            drawn_first = bool(serving) and not rec.get('offline')
+            if drawn_first:
+                # the one press (1.01, P9): its Patch serves the photos drawn in this run, so they are drawn before the
+                # change and the save binds them; drawn after the save, a saved roster kept the generic face for them
+                # until the next one press (Play Now had them). The Update tab alone draws after its save (below).
+                self._step(2, 'Drawing the player photos the photo pack lacks...')
+                first = patch.served_portraits(c.game_dir, paths.app_dir('cache'), serving=True)
+                rec['photos'] = self._draw_photos(gathered, first)
+                rec['photos_skipped'] = bool(gathered.photos) and not first[1]
+                rec['photos_first'] = True
             self._step(2, 'Changing the roster: rosters, lines, ratings, calendar...')
             with c.lock:
                 if c.session is not session:
@@ -520,8 +556,7 @@ class UpdateCtl(Part):
                     planned_on = self._state(session)
                 rec['served'] = office.league_served(c.game_dir, c.patch_status) if served is None \
                     else bool(served.get('league'))
-                portraits = patch.served_portraits(c.game_dir, paths.app_dir('cache'),
-                                                   serving=None if served is None else bool(served.get('photos')))
+                portraits = patch.served_portraits(c.game_dir, paths.app_dir('cache'), serving=serving)
                 rep = update.run(session, c.game, gathered, todo, per32=per32, names=c._code, log=c.host.log,
                                  nhl27=opts['nhl27'], schedule=opts['calendar'], retire=opts['retire'],
                                  expansion=True, lines=opts['lines'], portraits=portraits, served=rec['served'])
@@ -541,6 +576,7 @@ class UpdateCtl(Part):
                            f'{n} problem(s): nothing was saved' if n else '0 errors: ready to save')
             if n:
                 return rec          # stopped: nothing is written, Undo takes the update back
+            ring, kit = c.parts['save']._seattle(served)   # before the lock: it reads the served default (or packs)
             with c.lock:
                 if c.session is not session:
                     raise update.UpdateError('Another roster was opened: nothing was saved.')
@@ -553,10 +589,11 @@ class UpdateCtl(Part):
                 if n:
                     c.host.log(f'jersey labels: {n} throwback rows relabelled ALTERNATE')
                 rec['out'] = install.run(session, c.game, target, name, c.save_dir, paths.app_dir('exports'),
-                                         step=istep, log=c.host.log, overwrite=slot, folder_slot=fslot)
+                                         step=istep, log=c.host.log, overwrite=slot, folder_slot=fslot,
+                                         seattle_ice=ring, seattle_kit=kit)
                 rec['written'] = list(session.history)
             if rec['out'] is not None and rec['out'].ok:
-                if not rec.get('offline'):
+                if not rec.get('offline') and not drawn_first:
                     rec['photos'] = self._draw_photos(gathered, portraits)
                     # the people pack is not served yet: the new players get no photo, and the card says so (v0.50.1)
                     rec['photos_skipped'] = bool(gathered.photos) and not portraits[1]
@@ -599,6 +636,9 @@ class UpdateCtl(Part):
                 c.refresh_sources(quiet=True)
                 if folder and mode != 'update':
                     c.parts['save'].opened(folder)      # the new save is the open roster: Save then updates it
+                if folder:
+                    with c.lock:    # the file just written is the one the next Save or Update compares with
+                        c.parts['rosters'].saved_as(folder)
             for prob in rec['problems'][:100]:
                 c.host.log(f'  problem: {prob}')
             with c.lock:
@@ -667,7 +707,8 @@ class UpdateCtl(Part):
     def _draw_photos(self, gathered, portraits):
         """Draw the photos the people pack lacks on this PC (overtime_core.photos) into the cache's local pack, which
         the next Patch serves (patch.LOCAL_PEOPLE_PACK). Only while the patch serves the people pack (`portraits`:
-        patch.served_portraits as read before this run); never stops the update. {'drawn', 'failed', 'kept'} or None."""
+        patch.served_portraits as read before the photos are drawn); never stops the update. The one press draws before
+        the roster is changed, the Update tab alone after its save (start_go). {'drawn', 'failed', 'kept'} or None."""
         c = self.ctl
         if not gathered.photos or not portraits[1]:
             return None
@@ -1049,8 +1090,12 @@ class UpdateCtl(Part):
             out.append({'part': 'My edits', 'text': f"{n} player{'s' if n != 1 else ''}' saved edits go back in."})
         drawn = (rec.get('photos') or {}).get('drawn')
         if drawn:
+            saved = rec.get('photos_first') and getattr(rec.get('out'), 'ok', False)    # the one press, saved (P9)
             out.append({'part': 'Player photos', 'text': f"{drawn} new player photo{'s' if drawn != 1 else ''} made "
-                                                         'on this PC. They show after your next Patch and Update.'})
+                                                         'on this PC. ' + ('The roster just saved has them; the Patch '
+                                                                           'that follows puts them in the game.' if saved
+                                                                           else 'They show after your next Patch and '
+                                                                           'Update.')})
         elif rec.get('photos_skipped'):
             out.append({'part': 'Player photos', 'text': 'New players got no photo: the player photo pack is not in '
                                                          'the game yet. Turn on Player photos under Updated assets '
