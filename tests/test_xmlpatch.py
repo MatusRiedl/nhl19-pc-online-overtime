@@ -33,7 +33,7 @@ def test_targets_and_blocks():
         'Resolution 3840x2160 (Kravickas)', 'Resolution 5120x2880 (Kravickas)', 'Resolution 7680x4320 (Kravickas)',
         'Compute features off (Kravickas)', xmlpatch.THREES_REWARDS_TITLE, 'Cross-vendor exact math (rcp/rsqrt)',
         xmlpatch.WOC_UNLOCK_TITLE, xmlpatch.CHEL_MAX_TITLE, xmlpatch.ONES_TWO_TITLE,
-        'R1: cap check on the Franchise per-team list append', xmlpatch.CLASSIC32_TITLE,
+        'R1: cap check on the Franchise per-team list append', xmlpatch.CLASSIC32_TITLE, xmlpatch.DAILY_COUNT_TITLE,
         'BAP32: Seattle in Be a Pro', 'E32: 32 teams in every mode']
     off = (xmlpatch.RES1440_TITLE, xmlpatch.RES720_TITLE, xmlpatch.RES2160_TITLE, xmlpatch.RES2880_TITLE,
            xmlpatch.RES4320_TITLE, xmlpatch.COMPUTE_OFF_TITLE)
@@ -152,10 +152,11 @@ def _jmp_target(addr, code, at):
 
 def test_ledger_cap_is_default_and_wired():
     """In DEFAULT since R1's runs c1 / e1 (expansion career to the season-2 preseason with no crash), before the
-    Classic Franchise block, the Be a Pro block and the 32-team switch (the last two stay last)."""
-    assert xmlpatch.DEFAULT[-4:] == ('ledger_cap', 'classic32', 'bap32', 'expansion32')
+    Classic Franchise block, the daily count guard, the Be a Pro block and the 32-team switch (the last two stay
+    last)."""
+    assert xmlpatch.DEFAULT[-5:] == ('ledger_cap', 'classic32', 'daily_count', 'bap32', 'expansion32')
     text = xmlpatch.build('localhost', newline='\n')
-    block = xmlpatch.parse(text)[-4]
+    block = xmlpatch.parse(text)[-5]
     assert block['enabled'] and block['name'] == 'R1: cap check on the Franchise per-team list append'
     assert block['lines'] == xmlpatch.FEATURES['ledger_cap'].lines and len(block['lines']) == 2 + 2 * len(RESIDUAL)
     (hook_a, hook_v), (cave_a, cave_v) = block['lines'][:2]
@@ -543,7 +544,7 @@ def test_repoint_brings_a_0_98_file_up_with_chel_max():
     """0.98.0's files (DEFAULT and NO_CROSSVENDOR, no CHEL max block) get the block on the next Play (Ready and Play
     repoint with for_eboot's features), every switch kept."""
     nucleus = 'https://91.98.195.150/'
-    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32')  # 0.99.2 and 1.00.0: a 0.98 file lacks them too
+    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count')  # 0.99.2 to 1.02.0
     assert xmlpatch.EARLIER[5] == tuple(f for f in xmlpatch.DEFAULT if f not in ('chel_max',) + new)
     assert xmlpatch.EARLIER[6] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('chel_max',) + new)
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 1440) for e in (True, False)):
@@ -561,7 +562,7 @@ def test_repoint_brings_a_0_99_1_file_up_with_the_new_resolutions_and_compute_of
     """0.99.1's files (DEFAULT and NO_CROSSVENDOR without res2160 / res2880 / res4320 / compute_off) get the blocks on
     the next Play, off, every switch kept; after that the 4K / 5K / 8K choice and Compute off can be set."""
     nucleus = 'https://91.98.195.150/'
-    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32')
+    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count')
     assert xmlpatch.EARLIER[7] == tuple(f for f in xmlpatch.DEFAULT if f not in new)
     assert xmlpatch.EARLIER[8] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in new)
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 1440) for e in (True, False)):
@@ -703,8 +704,8 @@ def test_repoint_brings_a_0_99_2_file_up_with_ones_two_and_it_is_local():
     """0.99.2's files (DEFAULT and NO_CROSSVENDOR without the Ones block) get it on the next Play, every switch kept;
     the block is each player's own, so a 0.99.2 game and a newer one still share the netplay fingerprint."""
     nucleus = 'https://91.98.195.150/'
-    assert xmlpatch.EARLIER[9] == tuple(f for f in xmlpatch.DEFAULT if f not in ('ones_two', 'classic32'))
-    assert xmlpatch.EARLIER[10] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('ones_two', 'classic32'))
+    assert xmlpatch.EARLIER[9] == tuple(f for f in xmlpatch.DEFAULT if f not in ('ones_two', 'classic32', 'daily_count'))
+    assert xmlpatch.EARLIER[10] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('ones_two', 'classic32', 'daily_count'))
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 2160) for e in (True, False)):
         def make(features):
             text = xmlpatch.with_resolution(xmlpatch.build('ot.puckpeak.com', nucleus, features, newline), value)
@@ -724,9 +725,8 @@ def test_repoint_brings_a_1_00_0_candidate_file_up_with_classic32_and_it_is_loca
     """The first 1.00.0 candidates' files (DEFAULT and NO_CROSSVENDOR without the C32 block) get it on the next Play,
     every switch kept; the block only changes offline mode creation, so the netplay fingerprint stays."""
     nucleus = 'https://91.98.195.150/'
-    assert xmlpatch.EARLIER[11] == tuple(f for f in xmlpatch.DEFAULT if f != 'classic32')
-    assert xmlpatch.EARLIER[12] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f != 'classic32')
-    assert len(xmlpatch.EARLIER) == 13
+    assert xmlpatch.EARLIER[11] == tuple(f for f in xmlpatch.DEFAULT if f not in ('classic32', 'daily_count'))
+    assert xmlpatch.EARLIER[12] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('classic32', 'daily_count'))
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 2160) for e in (True, False)):
         def make(features):
             text = xmlpatch.with_resolution(xmlpatch.build('ot.puckpeak.com', nucleus, features, newline), value)
@@ -735,7 +735,7 @@ def test_repoint_brings_a_1_00_0_candidate_file_up_with_classic32_and_it_is_loca
                               (make(xmlpatch.EARLIER[12]), xmlpatch.NO_CROSSVENDOR)):
             assert xmlpatch.CLASSIC32_TITLE not in old
             new = xmlpatch.repoint(old, 'ot.puckpeak.com', nucleus, features=features)
-            assert new == make(features) and xmlpatch.CLASSIC32_TITLE in new
+            assert new == make(features) and xmlpatch.CLASSIC32_TITLE in new and xmlpatch.DAILY_COUNT_TITLE in new
             assert xmlpatch.netplay_fingerprint(new) == xmlpatch.netplay_fingerprint(old)
     assert xmlpatch.CLASSIC32_TITLE in xmlpatch.LOCAL_ONLY_TITLES
 
@@ -771,13 +771,89 @@ def test_classic32_is_the_c32b_hook_and_its_three_caves():
     # cave 3: cmp byte [rdx+0x29],0 / je ret; mov al,32; imul rdx,r15,0x158; mov [r14+rdx+0x294],eax; ret
     assert c3 == bytes.fromhex('807A29007411B0204969D7580100004189841694020000C3')
     # the caves sit in text padding no other block writes (R1 ends at 0x56eb020, BAP32 at 0x56eb1e0, T1 starts at
-    # 0x56eb200; the lab desync probe's 100 bytes end at 0x56ebfe4), and cave 3 ends before the page does
+    # 0x56eb200; F6f's cave, in the lab desync probe's old 100 bytes, ends at 0x56ebfca), and cave 3 ends before
+    # the page does
     taken = [(int(a, 16), int(a, 16) + (v if isinstance(v, int) else len(v) // 2))
              for k, f in xmlpatch.FEATURES.items() if k != 'classic32' for a, v, *_ in f.lines]
     for a, code in ((at['c1'], c1), (at['c2'], c2), (at['c3'], c3), (at['hook'], hook)):
         lo, hi = a + 0x400000, a + 0x400000 + len(code)
         assert not any(s < hi and lo < e for s, e in taken)
     assert at['c3'] + len(c3) <= 0x56ec000
+
+
+def _daily_count():
+    (hook_a, hook_v), (cave_a, cave_v) = xmlpatch.FEATURES['daily_count'].lines
+    return int(hook_a, 16) - 0x400000, bytes.fromhex(hook_v), int(cave_a, 16) - 0x400000, bytes.fromhex(cave_v)
+
+
+def test_daily_count_is_the_hook_and_its_cave():
+    """F6f (docs/notes/classic32-sim-crash.md, runs r15, r16): the 7 bytes at 0x4215021 (mov eax, [rsp+0xa0]) jump to
+    a cave that sums the 16 stored entries above 0 into edi (the reader's own rule), redoes the mov and jumps back to
+    0x4215028. In DEFAULT, before the Be a Pro block and the 32-team switch; local only."""
+    block = next(b for b in xmlpatch.parse(xmlpatch.build('localhost')) if b['name'] == xmlpatch.DAILY_COUNT_TITLE)
+    assert block['enabled'] and block['lines'] == xmlpatch.FEATURES['daily_count'].lines
+    assert xmlpatch.DAILY_COUNT_TITLE in xmlpatch.LOCAL_ONLY_TITLES
+    hook_at, hook, cave_at, cave = _daily_count()
+    assert (hook_at, cave_at) == (0x4215021, 0x56ebf80)
+    assert len(hook) == 7 and hook[0] == 0xE9 and hook[5:] == b'\x90\x90' and _jmp_target(hook_at, hook, 0) == cave_at
+    # mov rax, [rsp+0x6f8]; xor edi, edi; mov ecx, 4; per group: mov rdx, [rax+8]
+    assert cave[:19] == bytes.fromhex('488B8424F806000031FFB904000000' '488B5008')
+    k = 19
+    for mov in ('8B32', '8B7204', '8B7208', '8B720C'):  # mov esi, [rdx+k]; test esi, esi; js +2; add edi, esi
+        code = bytes.fromhex(mov + '85F6780201F7')
+        assert cave[k:k + len(code)] == code
+        k += len(code)
+    # add rax, 0x48; dec ecx; jne back to the group's first mov
+    assert cave[k:k + 7] == bytes.fromhex('4883C048FFC975') and k + 8 + cave[k + 7] - 256 == 15
+    k += 8
+    assert cave[k:k + 7] == bytes.fromhex('8B8424A0000000')  # the hooked instruction
+    assert cave[k + 7] == 0xE9 and _jmp_target(cave_at, cave, k + 7) == 0x4215028 and len(cave) == k + 12
+    taken = [(int(a, 16), int(a, 16) + (v if isinstance(v, int) else len(v) // 2))
+             for name, f in xmlpatch.FEATURES.items() if name != 'daily_count' for a, v, *_ in f.lines]
+    for a, code in ((hook_at, hook), (cave_at, cave)):
+        lo, hi = a + 0x400000, a + 0x400000 + len(code)
+        assert not any(s < hi and lo < e for s, e in taken)
+
+
+def test_daily_count_matches_the_stock_eboot(game_dir):
+    """The hook overwrites exactly one instruction; the cave is in the r-x segment's last aligned page past its end:
+    no file bytes stand behind it, so the loader maps it zero-filled (as R1's and C32's caves)."""
+    import struct
+    path = os.path.join(game_dir, 'eboot.bin-decrypted')
+    if not os.path.exists(path):
+        pytest.skip('no decrypted eboot')
+    with open(path, 'rb') as f:
+        elf = f.read()
+    phoff, phnum = struct.unpack_from('<Q', elf, 0x20)[0], struct.unpack_from('<H', elf, 0x38)[0]
+    text = [struct.unpack_from('<IIQQQQQQ', elf, phoff + k * 56) for k in range(phnum)]
+    text = [h for h in text if h[0] == 1 and h[1] & 1]  # PT_LOAD, PF_X
+    _t, _fl, off, va, _pa, filesz, memsz, align = text[0]
+    hook_at, hook, cave_at, cave = _daily_count()
+    assert elf[off + hook_at - va:off + hook_at - va + 7] == bytes.fromhex('8B8424A0000000')
+    assert va + filesz <= va + memsz <= cave_at and cave_at + len(cave) <= (va + memsz + align - 1) // align * align
+
+
+def test_repoint_brings_a_1_01_0_file_up_with_the_daily_count_guard_and_it_is_local():
+    """1.00.0's and 1.01.0's files (DEFAULT and NO_CROSSVENDOR without the F6f block) get it on the next Play, every
+    switch kept; it only changes offline Franchise days, so the netplay fingerprint stays."""
+    nucleus = 'https://91.98.195.150/'
+    v101 = ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
+            'res4320', 'compute_off', 'threes_rewards', 'crossvendor', 'woc_unlock', 'chel_max', 'ones_two',
+            'ledger_cap', 'classic32', 'bap32', 'expansion32')     # 1.01.0's DEFAULT as released (f49b11b)
+    assert xmlpatch.EARLIER[13] == v101 == tuple(f for f in xmlpatch.DEFAULT if f != 'daily_count')
+    assert xmlpatch.EARLIER[14] == tuple(f for f in v101 if f != 'crossvendor')
+    assert xmlpatch.EARLIER[14] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f != 'daily_count')
+    assert len(xmlpatch.EARLIER) == 15
+    for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 2160) for e in (True, False)):
+        def make(features):
+            text = xmlpatch.with_resolution(xmlpatch.build('ot.puckpeak.com', nucleus, features, newline), value)
+            return text if e32 else xmlpatch.expansion32_off(text)
+        for old, features in ((make(xmlpatch.EARLIER[13]), xmlpatch.DEFAULT),
+                              (make(xmlpatch.EARLIER[14]), xmlpatch.NO_CROSSVENDOR)):
+            assert xmlpatch.DAILY_COUNT_TITLE not in old
+            new = xmlpatch.repoint(old, 'ot.puckpeak.com', nucleus, features=features)
+            assert new == make(features) and xmlpatch.DAILY_COUNT_TITLE in new
+            assert xmlpatch.netplay_fingerprint(new) == xmlpatch.netplay_fingerprint(old)
 
 
 def test_has_ones_two_wants_the_block_enabled_and_whole():

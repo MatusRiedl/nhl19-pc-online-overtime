@@ -187,6 +187,12 @@
 /* --- History: the review notice, the views, the match rows (three parts), the footer ---------------------------------- */
 .tab-multiplayer .mp-hist { gap: 10px; }
 .tab-multiplayer .mp-hist > .seg { align-self: flex-start; }
+/* The line above the views (1.02): players online now, players, games played */
+.tab-multiplayer .mp-statline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: var(--text-2); }
+.tab-multiplayer .mp-statline b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.tab-multiplayer .mp-on-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px;
+  background: var(--text-3); }
+.tab-multiplayer .mp-on-dot.on { background: var(--good); box-shadow: 0 0 0 3px rgba(49, 199, 120, .18); }
 .tab-multiplayer .mp-hist-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .tab-multiplayer .mp-hist-scroll > .seg { align-self: flex-start; }
 .tab-multiplayer .mp-matches { display: flex; flex-direction: column; gap: 4px; }

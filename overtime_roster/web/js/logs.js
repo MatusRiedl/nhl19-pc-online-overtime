@@ -93,6 +93,7 @@ export function LogsWindow() {
       <${Button} kind="primary" disabled=${!!busy || !ids.length} onClick=${() => setAsk(true)}>${busy === 'send' ? 'Sending...' : 'Send to Overtime'}<//>
       <${Button} kind="ghost" onClick=${close}>Close<//>`}>
     <${Last} last=${s.last} on=${s.reports_on}/>
+    ${(s.careers || []).map((line) => html`<p class="lg-last" key=${line}>${line}</p>`)}
     <p class="lg-help">Everything we ask for when something goes wrong, in one place. Send it to Overtime and post the
       report id in our Discord, or save it as one zip for a Discord post or a GitHub issue. Your folder path, user and
       computer names, Online ID, e-mail and IP addresses are taken out first.</p>

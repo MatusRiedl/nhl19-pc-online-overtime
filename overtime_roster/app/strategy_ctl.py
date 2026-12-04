@@ -360,10 +360,9 @@ class StrategyCtl(Part):
                 details.append((f"{code} strategy: {others} value{'s' if others != 1 else ''} the menu does not show",
                                 "the roster's", "the game's own"))
             try:
-                ch, _n = s.edit(label, lambda setter: S.write(s.db, tid, changed, setter=setter))
+                ch = self.write_team(s, team, changed)
             except (EditError, KeyError) as err:
                 return self.refuse(str(err), 'bad')
-            ch.tab, ch.team = TAB, team
             ch.details += details
             self.applied.note(ch, {f: (base[f], v) for f, v in changed.items()})
             self.held.pop(team, None)
@@ -375,6 +374,17 @@ class StrategyCtl(Part):
         c.say(f'{name}: strategies applied. Save the roster to keep them.', 'good')
         c.changed('strategy', 'rail', 'save', 'editor')
         return {'ok': True}
+
+    def write_team(self, s, team, changed):
+        """{field: value} of a team's strategies (`changed`, the values that differ from the roster) written as one
+        change (My edits). Team-based: the Strategy tab and the spreadsheet's Strategy sheet both use it. Under the
+        lock. Returns the Change; raises EditError or KeyError and writes nothing then."""
+        tid = self.table_id(team)
+        label = describe(self.now(s, team), changed)
+        ch, _n = s.edit(label, lambda setter: S.write(s.db, tid, changed, setter=setter))
+        ch.tab, ch.team = TAB, team
+        self.held.pop(team, None)
+        return ch
 
     def strategy_undo(self):
         """Take back my strategies: the draft goes, and the team's applied strategies that are not saved yet are taken

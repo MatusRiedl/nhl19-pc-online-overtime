@@ -2,6 +2,66 @@
 
 What changed in each version, for players.
 
+## 1.02.0 (2026-12-04)
+
+Fixes from the first crash reports, an OVR you can type, and your roster in Excel. Windows only for now: the Linux
+AppImage and the Mac dmg stay 1.00.0 (see Known limits).
+
+### New
+
+- **Edit your roster in Excel.** Roster > **Export to spreadsheet** writes your roster as one `.xlsx` workbook (or a
+  CSV zip for Google Sheets, LibreOffice or scripts): players, skater and goalie ratings with OVR, lines, team strategy,
+  team colours and the app's settings. Edit it, then **Import spreadsheet**. A preview lists what will change, what is
+  refused and why (sheet, row and column) and what Verify finds; Apply writes it the way the tabs do, and Take back
+  drops the whole import. Rows are matched by id, never by name. Formulas are not read (paste as values). A CSV saved by
+  an Excel that uses `;` and decimal commas imports too. Settings are imported only when you tick them. Card and lines
+  changes stay through roster updates like any edit made in the tabs; trades, strategy and colours do not (the preview
+  says so). See "Edit your roster in Excel" in the README.
+- **Type an OVR.** Player card: type an OVR and Overtime moves the ratings that make it (the smallest change). Ratings
+  you type yourself win. NHL 19 shows the number you typed (checked in the game).
+- **Career check.** Before Play and in the Logs window, Overtime reads your Franchise, Be a GM and Be a Pro careers
+  (it never changes them) and says when one has a shape known to crash in a sim, for example a Franchise or Be a Pro
+  career started on an Overtime before 1.00.0: "Start a new career."
+- **Who is playing.** Multiplayer > Online opens with one line: how many players are online now, how many have
+  played or opened a lobby, and how many games were played.
+
+### Fixed
+
+- **Franchise sim crash with 32 teams.** A Classic Franchise with 32 teams could crash on the first sim day: the 32nd
+  team's daily record is never filled, and the game counted it into an endless loop until it ran out of memory. In our
+  tests, full seasons now sim into the playoffs. It comes with your next Play; no Patch needed.
+- **"Crashed" after a normal close.** A game that closes normally is no longer reported as a crash. The emulator's
+  harmless exceptions (the ones it carries on from) no longer count, and false reports no longer use up the five
+  reports an hour.
+- **Crash reports say where.** A report now carries the place of the crash, the thread, the last screen and the game
+  mode, so the same crash from different PCs sorts itself together. A report from an emulator build that is not
+  Overtime's is marked, and Setup says "not an Overtime build: crashes may be the build's own".
+- **Black screen at Play after installing an update from another region.** Setup installed a North American update
+  over a European game without comparing them; the game went black and closed. The other region's update is now
+  refused at install, a game already mixed is named at the scan with what to install, and Play says why it is greyed.
+- **Lobby after a crash.** When NHL 19 closes by itself after a lobby game, the lobby stays, with Start the game again.
+  Lobby games now report the emulator's exit code, so a game that closes without a word is caught too.
+
+### How to get it
+
+- The app updates itself on Windows. 1.02 plays 1.01 and 1.00.0 online as before.
+- The 32-team Franchise fix comes with your next Play.
+- The Online line works as soon as you update: the server side is live since 4 December.
+
+### Known limits
+
+- Linux and Mac stay on 1.00.0 for now; 1.02 is Windows only. They still play online with 1.02.
+- A goalie in a plain black kit (one game), and a Versus game with a black kit, rainbow numbers and a wall across the
+  ice: not fixed yet. Tell us the teams and the mode.
+- In CHEL Ones, the winner's game closes by itself about a minute and a half after the match. The cause is not known
+  yet; the lobby now stays, and the report says how the game ended.
+- A Franchise career started on an Overtime before 1.00.0 can have Seattle in Utah's place, with Anaheim
+  as Seattle's farm team. That league crashes in sims on any version, 1.02 too, and the career check names it. Start
+  a new career; new careers do not get that league.
+- The Be a GM crash after the season-end awards screen is most likely the 32-team crash above. If your career still
+  crashes there, the report reaches us by itself.
+- Trades, strategy and colours, made in the tabs or by import, are not kept after a roster update.
+
 ## 1.01.0 (2026-12-03)
 
 Fixes from your reports, crash reports that reach us by themselves, and every log in one place. Windows only for now:

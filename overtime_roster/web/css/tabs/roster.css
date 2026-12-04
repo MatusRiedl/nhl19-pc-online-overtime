@@ -281,3 +281,23 @@
 .ro-import .ro-im-row .check b { font-weight: 600; color: var(--text); }
 .ro-import .ro-im-row.mine { box-shadow: inset 3px 0 0 var(--caution); }
 .ro-import .ro-im-row .small-note { margin: 2px 0 0 26px; }
+
+/* 1.02 X: spreadsheet buttons (under the search at phone width) and the Import window */
+.tab-roster .ro-find { flex-wrap: wrap; }
+.tab-roster .ro-sheet-btn { flex: none; }
+.modal.ro-sheets .m-body { display: flex; flex-direction: column; gap: 8px; max-height: 74vh; overflow-y: auto; }
+.modal.ro-sheets .m-body > * { flex: none; }   /* the body scrolls; its lists keep their own height */
+.modal.ro-sheets .m-buttons { align-items: center; flex-wrap: wrap; }
+.ro-sheets .ro-sheet-h { margin: 6px 0 0; font-size: 14px; }
+.ro-sheets .ro-sheet-list { margin: 0; padding-left: 18px; max-height: 22vh; overflow-y: auto; overflow-wrap: anywhere; }
+.ro-sheets .ro-sheet-refused { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ro-sheets .ro-sheet-refused th, .ro-sheets .ro-sheet-refused td { text-align: left; padding: 4px 6px;
+  vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ro-sheets .ro-sheet-refused td:last-child { min-width: 120px; }
+@media (max-width: 600px) {
+  .ro-sheets .ro-sheet-refused thead { display: none; }
+  .ro-sheets .ro-sheet-refused, .ro-sheets .ro-sheet-refused tbody, .ro-sheets .ro-sheet-refused tr,
+  .ro-sheets .ro-sheet-refused td { display: block; width: 100%; }
+  .ro-sheets .ro-sheet-refused tr { border-bottom: 1px solid var(--line); padding: 4px 0; }
+  .ro-sheets .ro-sheet-refused td { border: 0; padding: 1px 0; }
+}

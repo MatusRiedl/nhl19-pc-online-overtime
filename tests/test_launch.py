@@ -556,6 +556,8 @@ def test_outside_windows_the_emulators_stderr_is_kept_and_its_stdout_quiet(world
     monkeypatch.setattr(launch, 'output_path', lambda: (_ for _ in ()).throw(OSError('read-only')))
     assert 'stderr' not in go() and launch.read_output() == ''
     monkeypatch.setattr(sys, 'platform', 'win32')
+    for name in ('DETACHED_PROCESS', 'CREATE_NEW_PROCESS_GROUP'):     # the Windows half on a Linux or macOS runner
+        monkeypatch.setattr(subprocess, name, getattr(subprocess, name, 0), raising=False)
     assert 'stderr' not in go() and 'stdout' not in calls[-1]
 
 

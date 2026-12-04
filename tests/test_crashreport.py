@@ -206,18 +206,73 @@ def test_collect_gives_typed_values_and_reads_the_log_gpu(pc):
     assert all(type(v) in (str, int, bool, type(None)) for v in meta.values())
 
 
+@pytest.mark.parametrize('emu, custom', [
+    ('overtime-native-v3-speed.a2ed480', False), ('NHL19-Build.4f851da', False), ('main.e771049', True),
+    ('my_branch.abc1234', True), ('?', None),
+])
+def test_collect_marks_a_build_overtime_does_not_make(pc, monkeypatch, tmp_path, emu, custom):
+    """1.02 C8: 5 of the first night's 25 reports came from main.e771049, a build that is not ours."""
+    exe = tmp_path / 'shadPS4.exe'
+    exe.write_bytes(b'MZ')
+    monkeypatch.setattr(CR.gamesetup, 'emulator_identity', lambda e: {'emu': emu, 'timing': 'vblank60,neo0'})
+    meta = CR.collect(str(exe), None, '')
+    assert meta['emu'] == emu and meta['emu_custom'] is custom
+    assert 'emu_custom' not in CR.collect(None, None, '')
+
+
 # --- what counts as a crash ----------------------------------------------------------------------------------------
+def test_a_fault_far_from_the_end_needs_an_exit_code():
+    """1.02 review: without an exit code only a fault among the last END_LINES lines is a crash. In the 25 reports of
+    2026-12-03 every fatal fault line is the log's last or next to last line. Four more logs end in a crash with no
+    fault line of its own (exit 0xC0000005 / 0xC0000409) and carry an earlier first-chance fault 1700-15000 lines
+    before the end: only the exit code tells, and a wider window would blame that earlier, harmless fault."""
+    log = '[Core] <Critical> (Loading Job 0) signals.cpp:1 SignalHandler: Unhandled Exception code 0xc0000005 at 0x1\n'
+    log += ''.join(f'[Lib.Http] <Info> http.cpp:1 line {i}\n' for i in range(CR.END_LINES + 5))
+    assert not CR.crashed(log) and CR.crash_line(log) == ''
+    assert CR.crashed(log, 0xC0000005) and not CR.crashed(log, 0)
+
+
+PLAY = '[Lib.Ajm] <Info> (General Job 0) ajm.cpp:165 sceAjmInstanceDestroy: called context = 1, instance = 55\n'
+TICK = '[Loader] <Info> () emulator.cpp:939 UpdatePlayTime: Playing time for CUSA11126: 4:58:22 1796325600\n'
+RECORDER = ('[Core] <Info> (shadPS4:GpuCommandProcessor) vk_scheduler.cpp:591 SubmitPacket: Overtime recorder '
+            '(last 10 s): 340992 draws recorded on the recorder thread\n')
+THROW = ('[Debug] <Critical> (0x16c00001) signals.cpp:145 SignalHandler: Unhandled Exception code 0xe06d7363 at '
+         '0x7ff8bbfa5369\n')
+SEGV = ('[Debug] <Critical> (Loading Job 3) signals.cpp:146 SignalHandler: Unhandled Exception code 0xc0000005 at '
+        '0x5ac966d\n')
+ASSERT = '[Debug] <Critical> (shadPS4:PresentThread) vk_scheduler.cpp:294 SubmitExecution: Assertion Failed!\n'
+
 
 @pytest.mark.parametrize('text, code, want', [
     ('', None, False),
     ('all fine\n', None, False),
     ('all fine\n', 0, False),
-    ('all fine\n', 3221225477, True),           # 0xC0000005 as the exit code
+    ('all fine\n', 3221225477, True),           # 0xC0000005 as the exit code: no fault line needed (fail-fasts log none)
+    ('all fine\n', -11, True),                  # Linux and macOS: killed by SIGSEGV
     ('SignalHandler: Unhandled Exception code 0xc0000005 at 0x809a91a5', None, True),
     ('[Lib] <Critical> (SimThread) semaphore.h:51 release: Assertion Failed!', None, True),
-])
-def test_a_crash_is_an_abnormal_exit_or_a_crash_line(text, code, want):
+    (PLAY * 50 + SEGV, None, True),             # the lobby path: a fault that ends the log
+    (PLAY * 50 + ASSERT + 'Device lost during submit\n', None, True),
+    (PLAY * 50 + SEGV + PLAY * 19, None, True),  # within the last 20 lines, nothing after it but the game's own lines
+    (PLAY * 50 + THROW, None, True),            # an uncaught C++ throw ends the log too
+    # 1.01 false alarms (reports 7n53woijza, oo2ckq43sp, pcfq5nhtbs, qco4jlfhbh, ykudbhob5l): a first-chance C++ throw
+    # the emulator catches and goes on from, the game plays on, the player closes it
+    (PLAY * 5 + THROW + PLAY * 500 + TICK * 3, None, False),
+    (PLAY * 5 + THROW + PLAY * 500 + TICK * 3, 0, False),
+    (PLAY * 5 + THROW + PLAY * 20, None, False),             # 21 lines on: no longer at the end
+    (PLAY * 5 + THROW + TICK + PLAY * 2, None, False),       # a play-time line after it: the game went on
+    (PLAY * 5 + SEGV + RECORDER + PLAY, None, False),        # Native v3's recorder line (each 10 s) counts the same
+    (PLAY * 5 + SEGV, 0, False),                # Play path: exit code 0 is a normal close whatever the log says
+    (PLAY * 5 + THROW + PLAY * 500, 3221226505, True),     # 0xC0000409 after an old first-chance throw: a crash
+], ids=lambda v: None if not isinstance(v, str) or len(v) < 40 else f'{len(v)}chars')
+def test_a_crash_is_an_abnormal_exit_or_a_fault_that_ends_the_log(text, code, want):
     assert CR.crashed(text, code) is want
+
+
+def test_a_huge_log_is_judged_by_its_end_only():
+    text = THROW + PLAY * 200000 + TICK
+    assert CR.crashed(text) is False and CR.crash_line(text) == '' and CR.crash_kind(text) == ''
+    assert CR.crashed(text + SEGV) is True
 
 
 # --- the server, against a local HTTP server -----------------------------------------------------------------------
@@ -409,9 +464,111 @@ def test_a_crash_is_named_in_words(text, kind):
     assert bool(CR.crash_line(text)) is bool(kind)
 
 
-def test_the_crash_line_is_the_first_one_without_its_end_of_line():
+def test_the_crash_line_is_the_last_one_without_its_end_of_line():
     text = 'a\n[Debug] <Critical> one\n[Debug] <Critical> two\n'
-    assert CR.crash_line(text) == '[Debug] <Critical> one'
+    assert CR.crash_line(text) == '[Debug] <Critical> two'
+
+
+def test_an_old_throw_is_never_the_crash_line_nor_its_kind():
+    text = PLAY + THROW + PLAY * 500 + SEGV
+    assert CR.crash_line(text) == SEGV.strip() and CR.crash_kind(text) == 'memory error'
+    text = PLAY + THROW + PLAY * 30 + SEGV       # the throw is 31 lines up: out of the end lines, not their kind
+    assert CR.crash_kind(text) == 'memory error'
+
+
+@pytest.mark.parametrize('code, kind', [
+    (3221225477, 'memory error'),               # 0xC0000005
+    (3221226505, 'emulator stopped itself'),    # 0xC0000409: a fail-fast, the log names nothing
+    (2147483651, 'emulator check failed'),      # 0x80000003: an assertion's break
+    (3221225501, 'bad instruction'),            # 0xC000001D
+    (-11, 'memory error'), (139, 'memory error'), (-6, 'emulator stopped itself'), (-4, 'bad instruction'),
+    (1, 'crash'),
+    (0, ''),
+])
+def test_without_a_fault_line_the_exit_code_names_the_crash(code, kind):
+    text = PLAY * 5 + THROW + PLAY * 500
+    assert CR.crash_kind(text, code) == kind
+    assert CR.crash_line(text, code) == ''
+
+
+def test_a_fault_line_names_the_crash_before_the_exit_code():
+    assert CR.crash_kind(PLAY + ASSERT + 'Device lost during submit\n', 2147483651) == 'graphics device lost'
+    assert CR.crash_line(PLAY + ASSERT, 2147483651) == ASSERT.strip()
+    assert CR.crash_line(PLAY + ASSERT, 0) == '' and CR.crash_kind(PLAY + ASSERT, 0) == ''
+
+
+# --- the facts a report carries so reports sort themselves (1.02 C7) ------------------------------------------------
+
+MODULES = (
+    '[Core.Linker] <Info> () module.cpp:129 LoadModuleToMemory: Loading module eboot.bin to 0x5960000\n'
+    '[Core.Linker] <Info> () module.cpp:143 LoadModuleToMemory: base_virtual_addr ......: 0x0000000005960000\n'
+    '[Core.Linker] <Info> () module.cpp:144 LoadModuleToMemory: base_size ..............: 0x0000000006320000\n'
+    '[Core.Linker] <Info> () module.cpp:145 LoadModuleToMemory: aligned_base_size ......: 0x0000000006320000\n'
+    '[Core.Linker] <Info> (Game:Main) module.cpp:129 LoadModuleToMemory: Loading module libSceFios2.prx to 0x80000000\n'
+    '[Core.Linker] <Info> (Game:Main) module.cpp:129 LoadModuleToMemory: Loading module libc.prx to 0x80990000\n'
+    '[Core.Linker] <Info> (Game:Main) module.cpp:144 LoadModuleToMemory: base_size ..............: 0x0000000000100000\n'
+)
+MOUNTED = "[Kernel.Fs] <Info> (Loading Job 0) fs.cpp:160 Mount: Mounted '/savedata0' -> '{}'\n"
+SAVES = 'C:\\Users\\jdoe\\AppData\\Roaming\\shadPS4\\home\\1000\\savedata\\CUSA11126\\'
+SCREEN = ('[Kernel.Fs] <Info> (rwfilesys) file_system.cpp:192 open: path = /app0/nhl/ui/features/{}.lreq flags = 0x0 '
+          'mode = 0777\n')
+
+
+def _career_log(fault, *saves):
+    return (MODULES + ''.join(MOUNTED.format(SAVES + s) for s in saves) + PLAY
+            + SCREEN.format('pause/vvms/pausemenu/pausemenu') + PLAY
+            + SCREEN.format('gmconnected/vvms/fullcalendar/simmingpopup') + fault)
+
+
+def test_the_facts_place_the_fault_in_the_game_code_by_module_and_offset():
+    facts = CR.log_facts(_career_log(SEGV, 'Profile0', 'BeAPro0', 'BeAGM0', 'BeAGM15'), 3221225477)
+    assert facts == {'crash_line': SEGV.strip(), 'crash_kind': 'memory error', 'thread': 'Loading Job 3',
+                     'address': '0x5ac966d', 'where': 'eboot.bin+0x16966d', 'last_screen': 'fullcalendar/simmingpopup',
+                     'mode': 'Franchise'}
+
+
+@pytest.mark.parametrize('address, where', [
+    ('0x809a91a5', 'libc.prx+0x191a5'),
+    ('0x7ff8bbfa5369', 'emulator'),             # outside every module the game loaded: the emulator's own code
+    ('0x80000010', 'emulator'),                 # libSceFios2.prx's size was not logged: no guess
+])
+def test_an_address_is_named_by_the_module_the_log_put_there(address, where):
+    fault = SEGV.replace('0x5ac966d', address)
+    facts = CR.log_facts(_career_log(fault, 'BeAPro0'))
+    assert facts['where'] == where and facts['address'] == address and facts['mode'] == 'Be a Pro'
+
+
+def test_a_log_without_a_module_map_cannot_place_the_address():
+    facts = CR.log_facts(_career_log(SEGV, 'BeAPro0').replace(MODULES, ''), 3221225477)
+    assert facts['address'] == '0x5ac966d' and facts['where'] == '?'
+
+
+def test_an_assertion_names_its_thread_and_the_emulator():
+    facts = CR.log_facts(_career_log(ASSERT + 'Device lost during submit\n', 'Season0'), 2147483651)
+    assert (facts['thread'], facts['address'], facts['where']) == ('shadPS4:PresentThread', '', 'emulator')
+    assert facts['crash_kind'] == 'graphics device lost' and facts['mode'] == 'Season'
+
+
+def test_a_normal_close_keeps_only_where_the_game_was():
+    facts = CR.log_facts(_career_log(PLAY * 30, 'Profile0', 'RosterCustom0'), 0)
+    assert facts == {'crash_line': '', 'crash_kind': '', 'thread': '', 'address': '', 'where': '',
+                     'last_screen': 'fullcalendar/simmingpopup', 'mode': ''}
+    assert CR.log_facts('', None) == {}
+
+
+def test_a_fail_fast_without_a_fault_line_has_its_kind_and_no_place():
+    facts = CR.log_facts(_career_log(PLAY * 30, 'ThreeOnThree0'), 3221226505)
+    assert facts['crash_kind'] == 'emulator stopped itself' and facts['crash_line'] == ''
+    assert (facts['thread'], facts['address'], facts['where']) == ('', '', '') and facts['mode'] == 'Threes'
+
+
+def test_collect_carries_the_facts_scrubbed_with_the_exit_code_it_is_given(pc):
+    log = _career_log(SEGV.replace('0x5ac966d', '0x809a91a5'), 'BeAPro0') + 'C:\\Users\\jdoe\\x\n'
+    meta = CR.collect(None, None, log, more={'start': 'play', 'exit_code': 3221225477})
+    assert meta['where'] == 'libc.prx+0x191a5' and meta['crash_kind'] == 'memory error'
+    assert meta['mode'] == 'Be a Pro' and meta['exit_code'] == 3221225477
+    assert 'crash_line' in CR.collect(None, None, PLAY, more={'exit_code': 0})
+    assert 'crash_line' not in CR.collect(None, None, '')
 
 
 def test_the_saves_the_game_mounted_are_named_once_each_in_order():

@@ -401,14 +401,28 @@ def review_view(rv):
                                    'tier', 'tags', 'facts', 'tips', 'has_stats')}
 
 
+def _count(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+def totals_view(t):
+    """The Online card's line (1.02): {'online': n or None, 'players': n, 'games': n} from the server's `totals`, None
+    when the server sends none (before 1.02) or an odd one; the line is then hidden. `online` None hides that part."""
+    if not isinstance(t, dict) or _count(t.get('players')) is None or _count(t.get('games')) is None:
+        return None
+    return {'online': _count(t.get('online')), 'players': t['players'], 'games': t['games']}
+
+
 def build(raw, now, supported=True, error='', busy=False, entering=None, form_error='', seen=None, review=None):
-    """The slice's `history`: {supported, loaded, error, busy, matches, players, detail, form, rating, banner, review}."""
+    """The slice's `history`: {supported, loaded, error, busy, matches, players, detail, form, rating, banner, review,
+    totals}."""
     out = {'supported': supported, 'loaded': raw is not None, 'error': error, 'busy': busy,
            'matches': [], 'players': [], 'detail': None, 'games': None, 'form': None, 'rating': None, 'banner': None,
-           'review': review_view(review), 'ladder': ladder(None)}
+           'review': review_view(review), 'ladder': ladder(None), 'totals': None}
     if raw is None:
         return out
     you = raw.get('me')
+    out['totals'] = totals_view(raw.get('totals'))
     out['matches'] = [match_row(m, you, now) for m in raw.get('matches') or []]
     out['players'] = [player_row(r, you) for r in raw.get('players') or []]
     out['detail'] = detail_view(raw.get('detail'), you, now)

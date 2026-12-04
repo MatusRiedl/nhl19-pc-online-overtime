@@ -479,6 +479,19 @@
       <Line Type="bytes" Address="0x5AEBFE4" Value="807A29007411B0204969D7580100004189841694020000C3"/>
     </PatchList>
   </Metadata>
+  <!-- The Franchise daily per-team update 0x4214850 stores 4 groups of 4 entries (a u16 of the team's 32-byte record
+       at [mgr+0xa0760] + team*32 plus an int from 0x4229b60) and sums them into edi (0x4214f70..0x421501b); edi is the
+       count of rand() values pushed at 0x42150e0 (movsxd rsi, edi). The manager (0x24fc430) zeroes all 32 records and
+       the 32nd is never filled, so its adjustments can be negative: count -326 (run r15) never ends the push loop
+       and the vector doubles to a 512 MB FE::GameModes request (OOM handler, 0xc0000005 at 0x2b2ccbf). The reader
+       0x4215270 takes only entries above 0. Hook 0x4215021 (mov eax, [rsp+0xa0]) -> cave 0x56ebf80: edi = the sum of
+       the entries above 0 (group data at [[rsp+0x6f8] + g*0x48 + 8]), then the hooked mov, back to 0x4215028. -->
+  <Metadata Name="F6f: count guard in the Franchise daily per-team update" AppVer="01.60" AppElf="eboot.bin" isEnabled="true">
+    <PatchList>
+      <Line Type="bytes" Address="0x4615021" Value="E95A6F4D019090"/>
+      <Line Type="bytes" Address="0x5AEBF80" Value="488B8424F806000031FFB904000000488B50088B3285F6780201F78B720485F6780201F78B720885F6780201F78B720C85F6780201F74883C048FFC975D18B8424A0000000E95E90B2FE"/>
+    </PatchList>
+  </Metadata>
   <!-- Be a Pro's Choose Team job (0x14827b0) sends Context "Exhibition"; its lea at 0x1482899 points at the job's
        own name ("nhl-job:bap-creation:...") as a marker. by-league-id (0x13c4910): the Context test at 0x13c4e13 sets
        bit 7 of [rbp-0x2c9] for a marked request, and the Exhibition limit block at 0x13c53af keeps team 399 for it.

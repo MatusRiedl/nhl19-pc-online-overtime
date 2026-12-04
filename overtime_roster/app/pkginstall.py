@@ -405,6 +405,11 @@ def install(pkg, game_dir=None, progress=None, running=None, popen=subprocess.Po
         base = gamefiles.roots(game_dir)[0] if game_dir else None
         if not game or game.get('title_id') not in gamesetup.TITLE_IDS or not base:
             raise PkgError('Install the game PKG first, then its update.')
+        have = gamesetup.base_title(base)
+        if gamesetup.two_regions(have, title):    # 1.02 B1: an EU game with the NA update went black at start
+            raise PkgError(f'This PKG is the {gamesetup.REGIONS[title]} update ({title}), and the game in {base} is '
+                           f'the {gamesetup.REGIONS[have]} NHL 19 ({have}). The two releases\' files differ, so NHL 19 '
+                           f'would go black at start. Pick the {have} update {gamesetup.APP_VER}.')
         parent, target = os.path.dirname(base), base + '-patch'
         if os.path.isdir(base + '-UPDATE'):
             raise PkgError(f'An update is already in {base}-UPDATE, and shadPS4 uses that one first. Move it out of '

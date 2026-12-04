@@ -23,7 +23,7 @@ import urllib.request
 from overtime_core import net
 
 from .. import VERSION
-from . import crosscpu, gamesetup, launch
+from . import boost, crosscpu, gamesetup
 
 REASONS = ('crash', 'early_end', 'manual', 'cpu', 'first_run')     # first_run: firstrun.py (Linux, macOS)
 HEAD_LINES, TAIL_LINES = 3000, 20000    # the log's first and last lines (the middle is left out)
@@ -31,9 +31,32 @@ MAX_BODY = 2 << 20                      # the body as sent (gzip), the server's 
 MAX_RAW = 20 << 20                      # the unpacked JSON, the server's limit
 META_KEYS, META_KEY, META_TEXT = 64, 40, 300
 SEND_TIMEOUT, WANT_TIMEOUT = 60, 8
-CRASH = re.compile(r'Unhandled Exception code 0x[0-9A-Fa-f]+')     # shadPS4's SignalHandler line (docs/notes/network-stats-crash.md)
-CRASH_LINE = re.compile(r'^.*(?:<Critical>|Unhandled Exception code 0x[0-9A-Fa-f]+).*$', re.MULTILINE)
-# what a crash was, in words, from its line or the log's last lines (Linux: "Unhandled access violation" is <Critical>)
+# a fault line: shadPS4's SignalHandler line (docs/notes/network-stats-crash.md), any <Critical> line (assertions;
+# Linux: "Unhandled access violation")
+FAULT = re.compile(r'<Critical>|Unhandled Exception code 0x[0-9A-Fa-f]+|Unhandled access violation')
+# lines that say the game went on: shadPS4's play-time line (each minute on some builds) and Native v3's recorder and
+# pipeline lines (each 10 s)
+TICK = re.compile(r'UpdatePlayTime: Playing time|\(last 10 s\)')
+# 1.02 C6 (docs/notes/reports-101-20261203.md): the emulator logs first-chance C++ throws (0xe06d7363) it catches and
+# goes on from, so a fault line is the crash only among the log's last END_LINES lines with no tick after it
+END_LINES = 20
+END_CHARS = 1 << 18                     # the end lines are read from the log's last 256 KiB (no split of 20 MB logs)
+SIGNAL = re.compile(r'\((?P<thread>[^()\r\n]*)\) signals\.cpp:\d+ SignalHandler: Unhandled Exception code '
+                    r'0x[0-9A-Fa-f]+ at (?P<address>0x[0-9A-Fa-f]+)')
+LINUX_SIGNAL = re.compile(r"Unhandled access violation(?: in thread '(?P<thread>[^'\r\n]*)')? at code address "
+                          r"(?P<address>0x[0-9A-Fa-f]+)")
+THREAD = re.compile(r'<Critical> \((?P<thread>[^()\r\n]*)\)')
+# the modules the game loaded, from shadPS4's linker lines (an address is named module+offset: the bases move per run)
+MODULE = re.compile(r'LoadModuleToMemory: (?:Loading module (?P<name>\S+) to (?P<base>0x[0-9A-Fa-f]+)'
+                    r'|base_size \.+: (?P<size>0x[0-9A-Fa-f]+))')
+SCREEN = re.compile(r'open: path = (\S+)\.lreq\s')      # a UI screen the game opened (no nested repeats: 20 MB logs)
+# the mode from the mounted saves (the last career save mounted): save folder prefix, lower case -> words
+MODES = (('beapro', 'Be a Pro'), ('beagm', 'Franchise'), ('season', 'Season'), ('threeonthree', 'Threes'))
+# what a crash was from its exit code when the log names nothing (Windows NTSTATUS; Linux/macOS: -signal or 128+signal)
+NT_KINDS = {0xC0000005: 'memory error', 0xC0000409: 'emulator stopped itself', 0x80000003: 'emulator check failed',
+            0xC000001D: 'bad instruction'}
+SIGNAL_KINDS = {11: 'memory error', 6: 'emulator stopped itself', 5: 'emulator check failed', 4: 'bad instruction'}
+# what a crash was, in words, from its line or the end lines (Linux: "Unhandled access violation" is <Critical>)
 KINDS = ((re.compile(r'Shader binary info not found'), 'shader error'),
          (re.compile(r'Device lost'), 'graphics device lost'),
          (re.compile(r'Unhandled Exception code 0x[eE]06[dD]7363'), 'emulator error'),
@@ -185,32 +208,61 @@ def cap_log(text, head=HEAD_LINES, tail=TAIL_LINES):
     return _cut((text or '').splitlines(), head, tail)
 
 
+def _code(exit_code):
+    """The exit code as an int; None when there is none (a lobby game's end) or it is not a number."""
+    return exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None
+
+
+def _end(log_text):
+    """(the fault line that ended the log, that line and the lines after it): the last fault line among the log's last
+    END_LINES lines with no tick line after it; ('', '') when there is none."""
+    lines = (log_text or '')[-END_CHARS:].splitlines()[-END_LINES:]
+    for i in range(len(lines) - 1, -1, -1):
+        if TICK.search(lines[i]):
+            break
+        if FAULT.search(lines[i]):
+            return lines[i].strip(), '\n'.join(lines[i:])
+    return '', ''
+
+
 def crashed(log_text, exit_code=None):
-    """True when the emulator ended abnormally: a non-zero exit code, shadPS4's 'Unhandled Exception' line
-    (docs/notes/network-stats-crash.md), or a <Critical> line (the same pattern launch.read_log uses)."""
-    if exit_code not in (None, 0):
-        return True
-    text = log_text or ''
-    return bool(CRASH.search(text) or launch.CRITICAL.search(text))
+    """True when the game crashed (1.02 C6). With an exit code (Setup's Play): any but 0, whatever the log says. Without
+    one (a lobby game's end): a fault line that ends the log (_end). A first-chance C++ throw the game plays on from
+    is never a crash. Known gap: a lobby game's fail-fast that logs no fault line is not seen."""
+    code = _code(exit_code)
+    if code is not None:
+        return code != 0
+    return bool(_end(log_text)[0])
 
 
-def crash_line(log_text):
-    """The first crash line of a shadPS4 log (crashed()'s rule, without the exit code), at most META_TEXT chars; ''."""
-    m = CRASH_LINE.search(log_text or '')
-    return m.group(0).strip()[:META_TEXT] if m else ''
-
-
-def crash_kind(log_text):
-    """What the crash was, in words ('shader error', 'memory error', ...; 'crash' when the line says nothing known),
-    from its crash line or the log's last lines; '' when the log has no crash line."""
-    line = crash_line(log_text)
-    if not line:
+def crash_line(log_text, exit_code=None):
+    """The fault line that ended the log (crashed()'s rule), at most META_TEXT chars; '' when there is none or the
+    exit code was 0."""
+    if _code(exit_code) == 0:
         return ''
-    tail = (log_text or '')[-20000:]
-    for pattern, words in KINDS:
-        if pattern.search(line) or pattern.search(tail):
+    return _end(log_text)[0][:META_TEXT]
+
+
+def _exit_kind(code):
+    if code < -255:
+        code &= 0xFFFFFFFF              # an NTSTATUS read as a signed number
+    if code in NT_KINDS:
+        return NT_KINDS[code]
+    sig = -code if code < 0 else code - 128 if 128 < code < 160 else None
+    return SIGNAL_KINDS.get(sig, 'crash')
+
+
+def crash_kind(log_text, exit_code=None):
+    """What the crash was, in words ('shader error', 'memory error', ...): from the fault line that ended the log and
+    the lines after it, else from the exit code, else 'crash'; '' when crashed() is False."""
+    code = _code(exit_code)
+    if not crashed(log_text, code):
+        return ''
+    line, end = _end(log_text) if code != 0 else ('', '')
+    for pattern, words in KINDS if line else ():
+        if pattern.search(end):
             return words
-    return 'crash'
+    return _exit_kind(code) if code is not None else 'crash'
 
 
 def saves_in(log_text):
@@ -220,6 +272,75 @@ def saves_in(log_text):
         if m.group(1) not in seen:
             seen.append(m.group(1))
     return ', '.join(seen)
+
+
+def mode_of(log_text):
+    """The game mode from the last career save the game mounted ('Be a Pro', 'Franchise', 'Season', 'Threes'); ''."""
+    for m in reversed(list(MOUNT.finditer(log_text or ''))):
+        low = m.group(1).lower()
+        for prefix, words in MODES:
+            if low.startswith(prefix):
+                return words
+    return ''
+
+
+def _modules(text):
+    """[(name, base, size)] of the modules the log says the game loaded; one whose size was not logged is left out."""
+    out, name, base = [], None, 0
+    for m in MODULE.finditer(text):
+        if m.group('name'):
+            name, base = m.group('name'), int(m.group('base'), 16)
+        elif name is not None:
+            out.append((name, base, int(m.group('size'), 16)))
+            name = None
+    return out
+
+
+def _where(address, text):
+    """'module+0xoffset' for an address inside a module the game loaded, else 'emulator' (the emulator's own code or
+    the system's); '?' when the log has no module map to tell (a log cut short or written by another build)."""
+    modules = _modules(text)
+    for name, base, size in modules:
+        if base <= address < base + size:
+            return f'{name}+{address - base:#x}'
+    return 'emulator' if modules else '?'
+
+
+def last_screen(log_text):
+    """The last UI screen the game opened, as its folder and name ('fullcalendar/simmingpopup'); ''."""
+    last = None
+    for last in SCREEN.finditer(log_text or ''):
+        pass
+    if last is None:
+        return ''
+    return '/'.join(last.group(1).replace('\\', '/').split('/')[-2:])
+
+
+def log_facts(log_text, exit_code=None):
+    """The facts a report carries so reports sort themselves (1.02 C7): crash_line, crash_kind, thread, address,
+    where (module+offset, 'emulator', or '?' without a module map), last_screen and mode. The crash ones are '' when crashed() is False;
+    {} for an empty log."""
+    text = log_text or ''
+    if not text:
+        return {}
+    out = {'crash_line': '', 'crash_kind': '', 'thread': '', 'address': '', 'where': '',
+           'last_screen': last_screen(text), 'mode': mode_of(text)}
+    if not crashed(text, exit_code):
+        return out
+    out['crash_line'], out['crash_kind'] = crash_line(text, exit_code), crash_kind(text, exit_code)
+    line = out['crash_line']
+    if line:
+        m = SIGNAL.search(line) or LINUX_SIGNAL.search(line)
+        if m and m.group('address'):
+            out['thread'] = m.group('thread') or ''
+            out['address'] = m.group('address')
+            out['where'] = _where(int(m.group('address'), 16), text)
+        else:
+            out['where'] = 'emulator'
+        if not out['thread']:
+            m = THREAD.search(line)
+            out['thread'] = m.group('thread') if m else ''
+    return out
 
 
 # --- the meta ------------------------------------------------------------------------------------------------------
@@ -301,6 +422,7 @@ def collect(emu, game_dir, log_text='', ext=None, match=None, more=None):
         try:
             ident = gamesetup.emulator_identity(emu) or {}
             out['emu'], out['timing'] = ident.get('emu', '?'), ident.get('timing', '?')
+            out['emu_custom'] = boost.custom(out['emu'])     # 1.02 C8: a build Overtime does not make
         except Exception:   # noqa: BLE001
             pass
         try:
@@ -310,6 +432,11 @@ def collect(emu, game_dir, log_text='', ext=None, match=None, more=None):
             boot = crosscpu.last_boot(emu)
             if boot:
                 out['cross_cpu'], out['cross_why'] = boot['state'], boot.get('why', '')
+        except Exception:   # noqa: BLE001
+            pass
+    if log_text:    # 1.02 C7: the crash's line, kind, thread, place, last screen and mode (the exit code from `more`)
+        try:
+            out.update(log_facts(log_text, (more or {}).get('exit_code')))
         except Exception:   # noqa: BLE001
             pass
     for key, v in (more or {}).items():

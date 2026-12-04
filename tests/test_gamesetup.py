@@ -94,6 +94,23 @@ def test_base_with_its_update_beside_it_is_fine(tmp_path):
     assert gamesetup.read_game(str(base))['ok'] and gamesetup.read_game(str(upd))['ok']
 
 
+def test_a_game_and_its_update_of_two_regions_are_named_not_played(tmp_path):
+    """1.02 B1 (PC5): a European game (CUSA11116, 01.00) with the North American update beside it: the game read as
+    CUSA11126 1.60 and went black at start. Named at the scan, with what to install."""
+    base = _game(tmp_path, 'CUSA11116', title_id='CUSA11116', app_ver='01.00')
+    _game(tmp_path, 'CUSA11116-patch')
+    info = gamesetup.read_game(str(base))
+    assert not info['ok'] and info['title_id'] == 'CUSA11126'
+    assert 'European NHL 19 (CUSA11116)' in info['problem'] and 'North American one (CUSA11126)' in info['problem']
+    assert 'install the CUSA11116 update 01.60' in info['problem'] and 'CUSA11116-patch' in info['problem']
+
+
+def test_two_regions_needs_two_known_titles():
+    assert gamesetup.two_regions('CUSA11116', 'CUSA11126') and gamesetup.two_regions('CUSA11126', 'CUSA11116')
+    assert not any(gamesetup.two_regions(a, b) for a, b in [('CUSA11126', 'CUSA11126'), (None, 'CUSA11126'),
+                                                            ('CUSA00001', 'CUSA11126'), ('CUSA11116', None)])
+
+
 def test_shadps4_is_found_beside_the_game_picked(tmp_path, monkeypatch):
     """Nothing in %APPDATA% (a tester: "search from the folder i point to"): shadPS4 next to the game is found."""
     monkeypatch.setenv('APPDATA', str(tmp_path / 'empty'))

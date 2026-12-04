@@ -542,28 +542,10 @@ class LinesCtl(Part):
             s, team = ready
             if not self.touched(team):
                 return self.refuse('Nothing to apply: change a place or a letter first.', 'info')
-            base, st = Rows.of(s, team), self.draft(s, team)
-            label, details = self.describe(s, team, base, st)
-            rows = list(s.team_entries.get(team, []))       # Rows.of's order
-            values = {}
-
-            def work(setter):
-                for i, b, v in zip(rows, base.vals, st.vals):
-                    for f in FIELDS:
-                        if v[f] != b[f]:
-                            setter(ROSTER, i, f, v[f])
-                            values[(b['playerindex'], f)] = (b[f], v[f])
             try:
-                ch, _ = s.edit(label, work)
+                ch, label, details = self.write_team(s, team, Rows.of(s, team), self.draft(s, team))
             except EditError as err:
                 return self.refuse(str(err), 'bad')
-            ch.tab, ch.team = TAB, team
-            ch.details += details
-            self.applied.note(ch, values)
-            now = st.holders()
-            self.noted.append((ch, team, {slot: first(now[slot]) for slot in moved_slots(base, st) if now.get(slot)},
-                               {b['playerindex']: v['captain'] for b, v in zip(base.vals, st.vals)
-                                if b['captain'] != v['captain']}))
             self.held.pop(team, None)
             self.picked = None
             self.notes[team] = APPLIED
@@ -575,6 +557,30 @@ class LinesCtl(Part):
         c.say(f'{name}: lines applied. Save the roster to keep them.', 'good')
         c.changed('lines', 'rail', 'save', 'editor')
         return {'ok': True}
+
+    def write_team(self, s, team, base, st):
+        """A team's lines `st` (the draft, over `base`, the roster's rows) written into the roster as one change (My
+        edits: Save keeps it, updates replay it). Team-based: the Lines tab and the spreadsheet's Lines sheet both use
+        it. Under the lock. Returns (Change, label, details); raises EditError and writes nothing then."""
+        label, details = self.describe(s, team, base, st)
+        rows = list(s.team_entries.get(team, []))       # Rows.of's order
+        values = {}
+
+        def work(setter):
+            for i, b, v in zip(rows, base.vals, st.vals):
+                for f in FIELDS:
+                    if v[f] != b[f]:
+                        setter(ROSTER, i, f, v[f])
+                        values[(b['playerindex'], f)] = (b[f], v[f])
+        ch, _ = s.edit(label, work)
+        ch.tab, ch.team = TAB, team
+        ch.details += details
+        self.applied.note(ch, values)
+        now = st.holders()
+        self.noted.append((ch, team, {slot: first(now[slot]) for slot in moved_slots(base, st) if now.get(slot)},
+                           {b['playerindex']: v['captain'] for b, v in zip(base.vals, st.vals)
+                            if b['captain'] != v['captain']}))
+        return ch, label, details
 
     def lines_undo(self):
         """Take back my lines: the draft goes, and the team's applied lines that are not saved yet are taken back."""

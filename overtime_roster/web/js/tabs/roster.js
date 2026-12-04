@@ -12,6 +12,7 @@ import { GearWindow } from './roster-gear.js';
 import { TradeModals, NextNote } from './roster-trade.js';
 import { NewPlayerWindow } from './roster-new.js';
 import { LeagueWindow } from './roster-league.js';
+import { SheetsButtons, SheetsWindow } from './roster-sheets.js';
 
 export const tip = 'Pick a player, change his card, then Apply. Ctrl+F finds a player.';   // Alt+Up / Down: the rail's title
 
@@ -26,7 +27,7 @@ export function onKey(e) {
 }
 
 export function Modals() {
-  return html`<${Fragment}><${FaceWindow}/><${GearWindow}/><${TradeModals}/><${NewPlayerWindow}/><${LeagueWindow}/><//>`;
+  return html`<${Fragment}><${FaceWindow}/><${GearWindow}/><${TradeModals}/><${NewPlayerWindow}/><${LeagueWindow}/><${SheetsWindow}/><//>`;
 }
 
 // --- the players --------------------------------------------------------------------------------------------------
@@ -86,6 +87,7 @@ function Players({ s, onPick }) {
         title="Make a new player for any club or the free agents (yourself, a prospect, a mod's player)">New player...<//>
       <${Button} small className="ro-new-btn" disabled=${s.busy} onClick=${() => call('leaguemaker_open')}
         title="Make a league of your own clubs (a KHL) in one of NHL 19's club leagues, or import a league file">New league...<//>
+      <${SheetsButtons} busy=${s.busy}/>
     </div>
     <${NextNote} note=${t && t.note}/>
     <div class="card-body fill ro-table" ref=${box}>
@@ -177,7 +179,7 @@ function PlayerCard({ s, c, form, set, setRating, dirty, onApply, onUndo }) {
   const off = c.busy;
   const edited = new Set(c.edited);
   const head = c.team ? c.team.colours[0] : '#45484C';
-  const ratingProblem = c.problems.filter((p) => p.key.startsWith('ratings.'));
+  const ratingProblem = c.problems.filter((p) => p.key.startsWith('ratings.') || p.key === 'ovr');
   const from = (c.choices.countries.find(([n]) => n === c.values.country) || [])[1];
   const status = dirty ? html`<span class="pill" title="Press Apply or Enter">not applied</span>`
     : c.edited.length ? html`<span class="ro-unsaved" title="Applied. Save writes it to the roster.">edited</span>` : '';
@@ -258,6 +260,12 @@ function PlayerCard({ s, c, form, set, setRating, dirty, onApply, onUndo }) {
 
       <div class="ro-sec caps">Ratings <span class="faint">0-99</span></div>
       ${ratingProblem.length > 0 && html`<div class="ro-problem ro-problem-block">${ratingProblem.map((p) => p.text).join(' ')}</div>`}
+      <div class="ro-form ro-ovr-box">
+        <label class=${cls('ro-rt', ratingProblem.some((p) => p.key === 'ovr') ? 'bad' : (form.ovr != null && String(form.ovr) !== String(c.ovr)) && 'typed')}>
+          <span title="Typing an OVR moves the ratings that make it (the smallest change), applied with Apply. Ratings you type win.">OVR (type to move the ratings)</span>
+          <input class="field" data-k="ovr" inputmode="numeric" maxlength="2" disabled=${off}
+            value=${form.ovr ?? ''} onInput=${(e) => set('ovr', digits(e.target.value))}/></label>
+      </div>
       ${c.rating_groups.map((g) => html`<${Fragment} key=${g.title}>
         <div class="ro-group">${g.title}</div>
         <div class="ro-ratings">${g.items.map(([k, label]) => html`<label key=${k}
@@ -278,7 +286,7 @@ function PlayerCard({ s, c, form, set, setRating, dirty, onApply, onUndo }) {
 }
 
 // --- the tab ------------------------------------------------------------------------------------------------------
-const startForm = (c) => (c ? { ...c.values, ...(c.typed || {}), ratings: { ...c.values.ratings, ...((c.typed || {}).ratings || {}) } } : {});
+const startForm = (c) => (c ? { ...c.values, ovr: c.ovr, ...(c.typed || {}), ratings:{ ...c.values.ratings, ...((c.typed || {}).ratings || {}) } } : {});
 
 export default function Roster({ go }) {
   const s = useSlice('roster');

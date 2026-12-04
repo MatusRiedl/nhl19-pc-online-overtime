@@ -460,7 +460,8 @@ class RosterCtl(Part):
                 return {'ok': False}
             if s is None or s.bio(pi)[1] is None:
                 return {'ok': False}
-            changes, problems = RC.check(s, self.clock(s), pi, values) if isinstance(values, dict) else ([], [])
+            changes, problems = RC.check(s, self.clock(s), pi, values, self.model_of(s, pi)) \
+                if isinstance(values, dict) else ([], [])
             if changes or problems:
                 self.typed[pi] = values
             else:
@@ -469,6 +470,12 @@ class RosterCtl(Part):
             kept = pi in self.typed
         c.changed('roster_card', 'rail')
         return {'ok': True, 'kept': kept}
+
+    def model_of(self, s, pi):
+        """The skill_* Model of his ratings table (editors' cache), None for a player with no ratings row."""
+        _, b = s.bio(pi)
+        table = s.ai(b)[0] if b is not None else None
+        return self.ctl.editors._model(s, table) if table else None
 
     def apply(self, values):
         """Check every field, then apply them as one change. {ok, changes} or {ok: false, problems, error}."""
@@ -479,7 +486,7 @@ class RosterCtl(Part):
                 return {'ok': False, 'problems': [], 'error': 'No player is open.'}
             pi = c.player
             clock = self.clock(s)
-            changes, problems = RC.check(s, clock, pi, values or {})
+            changes, problems = RC.check(s, clock, pi, values or {}, self.model_of(s, pi))
             if not problems and changes:
                 try:
                     ch, words = self._write(s, clock, pi, changes)

@@ -887,6 +887,17 @@ function MyGames({ g, big }) {
   </div>`;
 }
 
+// The Online card's line (1.02, owner's pick "one line, smaller"): players online now, players, games played. Hidden when
+// the server sends no totals (before 1.02); the online part is hidden when the server could not count it.
+const count = (n) => n.toLocaleString('en-US');
+function StatLine({ t }) {
+  return html`<div class="mp-statline">
+    ${t.online != null && html`<span><span class=${'mp-on-dot' + (t.online ? ' on' : '')}></span><b>${count(t.online)}</b> online now</span>`}
+    <span><b>${count(t.players)}</b> ${t.players === 1 ? 'player' : 'players'}</span>
+    <span><b>${count(t.games)}</b> ${t.games === 1 ? 'game' : 'games'} played</span>
+  </div>`;
+}
+
 // Online (0.90.2, owner: was "History"): Matches (the live ones first), My games, Leaderboard, Ranks. The "Match review
 // ready" strip is gone: a match's Review button is on its row in Matches.
 function History({ h }) {
@@ -899,6 +910,7 @@ function History({ h }) {
   return html`<${Card} title="Online" className="mp-card-fill"
       aside=${html`<${Button} small kind="ghost" onClick=${() => call('mp_history_refresh')}>Refresh<//>`}>
     <div class="mp-body mp-fill mp-hist">
+      ${h.totals && html`<${StatLine} t=${h.totals}/>`}
       <${Segmented} value=${view} onChange=${setView}
         options=${[{ value: 'matches', label: live.length ? html`Matches <span class="mp-live-dot" title="A match is live"></span>` : 'Matches' },
           ...(h.games ? [{ value: 'games', label: 'My games' }] : []),

@@ -39,6 +39,7 @@ PARTS = (
     ('trade', 'trade_ctl', 'TradeCtl'),
     ('newplayer', 'newplayer_ctl', 'NewPlayerCtl'),
     ('leaguemaker', 'leaguemaker_ctl', 'LeagueMakerCtl'),
+    ('sheets', 'sheets_ctl', 'SheetsCtl'),
     ('multiplayer', 'multiplayer_ctl', 'MultiplayerCtl'),
     ('logs', 'logs_ctl', 'LogsCtl'),
 )
@@ -84,11 +85,11 @@ def part_classes():
     module), and by name (not importlib): the exe's builder must see them."""
     from . import (calendar_ctl, faces_ctl, gear_ctl, jerseys_ctl, leaguemaker_ctl, lines_ctl, logs_ctl, multiplayer_ctl,
                    newplayer_ctl, office_ctl, patch_ctl, patchall_ctl, photo_ctl, rail, roster_ctl, rosters_ctl,
-                   save_ctl, setup_controller, shell, strategy_ctl, trade_ctl, update_ctl)
+                   save_ctl, setup_controller, shell, sheets_ctl, strategy_ctl, trade_ctl, update_ctl)
     modules = {m.__name__.rsplit('.', 1)[-1]: m for m in (
         calendar_ctl, faces_ctl, gear_ctl, jerseys_ctl, leaguemaker_ctl, lines_ctl, logs_ctl, multiplayer_ctl, newplayer_ctl,
         office_ctl, patch_ctl, patchall_ctl, photo_ctl, rail, roster_ctl, rosters_ctl, save_ctl, setup_controller, shell,
-        strategy_ctl, trade_ctl, update_ctl)}
+        sheets_ctl, strategy_ctl, trade_ctl, update_ctl)}
     return [(key, getattr(modules[module], name)) for key, module, name in PARTS]
 
 

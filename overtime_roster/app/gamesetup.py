@@ -28,6 +28,7 @@ from . import paths
 # NHL 19 (US) and the other region's disc (player request 2026-11-01): the same game and eboot as far as known. The
 # eboot patch has no hash check, so the other id is taken as the same game; Patch notes the eboot's hash for support.
 TITLE_IDS = ('CUSA11126', 'CUSA11116')
+REGIONS = {'CUSA11126': 'North American', 'CUSA11116': 'European'}
 TITLE_ID, APP_VER = TITLE_IDS[0], '01.60'
 _active = [TITLE_ID]    # the title id of the game folder in use: it names the save folder, the custom config, files.json
 EMULATOR_URL = 'https://github.com/shadps4-emu/shadps4-qtlauncher/releases'   # for a player with no shadPS4 yet
@@ -359,6 +360,25 @@ def resolve_emulator(path):
     return next(iter(find_emulators([path])), '')
 
 
+def base_title(base):
+    """The TITLE_ID in the base game folder's own param.sfo (not its update's), or None."""
+    try:
+        values = {e.key: e.value for e in sfo.parse(_read(os.path.join(base, 'sce_sys', 'param.sfo')))}
+    except (OSError, sfo.SfoError):
+        return None
+    return values.get('TITLE_ID')
+
+
+def two_regions(game, update):
+    """Why a game of one region with the update of the other does not play (1.02 B1: a tester's "When i click play
+    NHL19 it goes black and in some seconds turn off", a European game with the North American update): the two
+    releases' archives differ, so the game misses its own files. '' when they match or either is unknown."""
+    if game not in TITLE_IDS or update not in TITLE_IDS or game == update:
+        return ''
+    return (f"the game is the {REGIONS[game]} NHL 19 ({game}) and its update the {REGIONS[update]} one ({update}): "
+            "the two releases' files differ, so NHL 19 goes black at start")
+
+
 def _update_only(base):
     """True when the game's archives (base and update folder together) are all `patch_*.big`: the update without
     the base game. The art and the database then have nowhere to go (a tester's "art layer: ... its archive is unknown")."""
@@ -459,6 +479,9 @@ def read_game(game_dir):
         info['problem'] = f"this is {info['title_id'] or 'another game'}, not NHL 19 ({' or '.join(TITLE_IDS)})"
     elif info['app_ver'] != APP_VER:
         info['problem'] = f"NHL 19 version {info['app_ver']}; Overtime needs update {APP_VER}"
+    elif update and two_regions(base_title(base), info['title_id']):
+        info['problem'] = (f"{two_regions(base_title(base), info['title_id'])}. Move {update} out of the way and "
+                           f"install the {base_title(base)} update {APP_VER}")
     elif not os.path.isfile(os.path.join(game_dir, 'eboot.bin')):
         info['problem'] = 'eboot.bin is missing'
     elif _update_only(base):

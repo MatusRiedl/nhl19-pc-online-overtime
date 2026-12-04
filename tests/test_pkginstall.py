@@ -24,9 +24,9 @@ def _pkg(path, title='CUSA11126', size=4096):
     return path
 
 
-def _game_files(folder, app_ver):
+def _game_files(folder, app_ver, title='CUSA11126'):
     (folder / 'sce_sys').mkdir(parents=True)
-    (folder / 'sce_sys' / 'param.sfo').write_bytes(_sfo(app_ver=app_ver))
+    (folder / 'sce_sys' / 'param.sfo').write_bytes(_sfo(title, app_ver))
     (folder / 'eboot.bin').write_bytes(b'\x7fELF fake eboot')
     if app_ver == '01.00':
         (folder / 'databigs').mkdir()
@@ -85,7 +85,7 @@ class FakeTool:
                 title = pkginstall.title_of(args[1])
                 if tool.writes:
                     out = os.path.join(args[2], title + ('-patch' if kind == pkginstall.UPDATE else ''))
-                    _game_files(pathlib.Path(out), '01.60' if kind == pkginstall.UPDATE else '01.00')
+                    _game_files(pathlib.Path(out), '01.60' if kind == pkginstall.UPDATE else '01.00', title)
                     self.stdout = io.StringIO(f'Extracting file 1 of 1 to {out}\n\nTHE END {args[1]}\n')
                 else:
                     self.stdout = io.StringIO('Cannot extract PKG file : Failed to decrypt\n\nTHE END x\n')
@@ -218,6 +218,23 @@ def test_update_goes_beside_the_game_as_shadps4_mounts_it(home):
 def test_update_needs_the_game_first(home):
     with pytest.raises(pkginstall.PkgError, match='game PKG first'):
         _install(_pkg(home / 'update.pkg'), None, FakeTool(pkginstall.UPDATE))
+
+
+@pytest.mark.parametrize('game, update', [('CUSA11116', 'CUSA11126'), ('CUSA11126', 'CUSA11116')])
+def test_the_other_regions_update_is_refused_before_anything_is_written(home, game, update):
+    """1.02 B1 (a tester's "it goes black and in some seconds turn off"): a European game got the North American
+    update; the two releases' archives differ."""
+    _game_files(home / game, '01.00', game)
+    tool = FakeTool(pkginstall.UPDATE)
+    with pytest.raises(pkginstall.PkgError, match=f'game in .* is the .* NHL 19 \\({game}\\).*Pick the {game} update'):
+        _install(_pkg(home / 'u.pkg', title=update), home / game, tool)
+    assert not (home / f'{game}-patch').exists() and not any(c[-1] != '--check-type' for c in tool.calls)
+
+
+def test_the_same_regions_update_still_goes_in(home):
+    _game_files(home / 'CUSA11116', '01.00', 'CUSA11116')
+    use, kind, game = _install(_pkg(home / 'u.pkg', title='CUSA11116'), home / 'CUSA11116', FakeTool(pkginstall.UPDATE))
+    assert kind == pkginstall.UPDATE and game['ok'] and game['title_id'] == 'CUSA11116'
 
 
 def test_update_refused_where_an_update_folder_shadps4_prefers_is(home):

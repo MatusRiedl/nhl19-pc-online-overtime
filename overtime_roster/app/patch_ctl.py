@@ -20,8 +20,8 @@ from overtime_core import (eb, gamefiles, kitcompose, nhlcom, overlay, rosterupd
 from overtime_core.art import SPARE as ART_SPARE
 
 from .. import VERSION
-from . import (crosscpu, gamesetup, jobs, launch, matchsetup, onlinetag, packdownload, patch, patchmeter, paths,
-               savegame, selfupdate, update)
+from . import (careercheck, crosscpu, gamesetup, jobs, launch, matchsetup, onlinetag, packdownload, patch, patchmeter,
+               paths, savegame, selfupdate, update)
 from .packdownload import PackError
 from .registry import Part
 from .shell import friendly_date
@@ -1197,6 +1197,12 @@ def _tag_why(emu, game_dir):
         return ''
 
 
+def _careers_note(setup, game_dir):
+    """The career check's notice for Play (1.02 F6c): '' or plain words, for the saves of the emulator Play starts.
+    Never raises; Play starts anyway."""
+    return careercheck.play_notice(careercheck.saves_for(setup.emulator), game_dir)
+
+
 def start(setup):
     """Start shadPS4 with NHL 19 (launch.start) and watch its log a few minutes (SetupController._watch_play). The
     server of Setup's field and the network keys go in first (refresh_network)."""
@@ -1209,6 +1215,7 @@ def start(setup):
     try:
         if _refresh_before_start(setup) == 'written':
             ctl.changed('setup', 'patch')
+        note = _careers_note(setup, game_dir)   # before the game starts; a hint, never a block
         proc = launch.start(emu, game_dir)
     except launch.LaunchError as err:
         ctl.say(str(err), 'bad')
@@ -1221,6 +1228,8 @@ def start(setup):
         ctl.patch_running = True    # Check again sees when it is closed
     why = _tag_why(emu, game_dir)
     ctl.say('NHL 19 is starting in shadPS4...' + (f' {why}' if why else ''), 'caution' if why else 'info')
+    if note:
+        ctl.say(note, 'caution')    # after the start line: the career notice is the one to read
     ctl.changed('setup', 'patch', 'app')
     threading.Thread(target=setup._watch_play, args=(emu, proc), daemon=True, name='play-watch').start()
     mp = getattr(ctl, 'parts', {}).get('multiplayer')

@@ -586,6 +586,11 @@ def test_any_build_of_shadps4_is_good(sc):
     main = {'version': '0.21.1 WIP', 'rev': '8a66adab', 'branch': 'main', 'remote': ''}
     assert sc._emulator_tile({'build': main}, tile)[:2] == ('0.21.1 WIP', 'good')
     assert sc._emulator_tile({'build': None}, tile)[:2] == ('Found', 'good')
+    # 1.02 C8: good, but said: a build Overtime does not make may crash on its own
+    assert sc._emulator_tile({'build': main}, tile)[2].endswith("Not an Overtime build: crashes on it may be the "
+                                                                  "build's own.")
+    v3 = {**main, 'branch': 'overtime-native-v3-speed'}
+    assert 'Not an Overtime build' not in sc._emulator_tile({'build': v3}, tile)[2]
 
 
 def _extras(sc):
@@ -1725,6 +1730,17 @@ def test_a_new_install_switched_an_asset_off_before_the_first_look_gets_only_the
     assert got == ['looks.zip', 'clubart.zip']
 
 
+def test_play_names_why_the_game_found_cannot_start(sc):
+    """1.02 B1: a game the scan found with a problem (here a game and update of two regions) greys Play with that
+    problem, not "Find NHL 19 first"."""
+    sc.found = {'game': {'ok': False, 'problem': 'the game is the European NHL 19 (CUSA11116) and its update ...'}}
+    state = sc.play_state()
+    assert not state['can'] and state['why'] == ('NHL 19 cannot start: the game is the European NHL 19 (CUSA11116) and '
+                                                 'its update ....')
+    sc.found = {'game': {'ok': False, 'problem': None}}
+    assert sc.play_state()['why'] == 'Find NHL 19 first: press Find game in Setup.'
+
+
 def test_play_comes_back_when_the_game_closes_after_the_log_window(sc, monkeypatch):
     """A game longer than PLAY_WATCH_SECONDS: the watch keeps going until the process exits, then the Play button and
     the patch tab's "shadPS4 runs" come back (owner 2026-11-12: greyed until the app restarted)."""
@@ -1756,6 +1772,21 @@ def test_the_end_of_a_game_started_from_play_goes_to_the_multiplayer_part(sc, mo
     sc._watch_play('emu.exe', proc)
     assert seen == [('emu.exe', 'play', 1)]
     assert not hasattr(sc.ctl, 'multiplayer')
+
+
+def test_a_launcher_that_ends_while_the_game_runs_gives_no_exit_code(sc, monkeypatch):
+    """1.02 review: since C6 an exit code decides a crash, so a launcher's own code (an AppImage that hands over and
+    ends) must not be taken for the game's. The watch then waits for NHL 19 itself and the log decides."""
+    monkeypatch.setattr(SC.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(launch, 'check', lambda emu: {})
+    runs = iter([True, True, True, False])
+    monkeypatch.setattr(overlay, 'emulator_running', lambda: next(runs))
+    seen = []
+    sc.ctl.parts = {'multiplayer': types.SimpleNamespace(after_game=lambda emu, source, exit_code=None:
+                                                         seen.append((emu, source, exit_code)))}
+    proc = types.SimpleNamespace(pid=7, poll=lambda: 1, returncode=1)
+    sc._watch_play('emu.exe', proc)
+    assert seen == [('emu.exe', 'play', None)] and sc.play['state'] == 'ended'
 
 
 def test_patch_makes_the_roster_on_its_own_thread():

@@ -22,7 +22,7 @@ import re
 import unicodedata
 import weakref
 
-from overtime_core import rosterupdate as U, teams as T
+from overtime_core import ratings, rosterupdate as U, teams as T
 from overtime_core.roster import ALTERNATE, CAPTAIN
 
 from . import labels as L
@@ -315,7 +315,7 @@ def _text_limit(s, table, name):
 
 
 # --- the checks ----------------------------------------------------------------------------------------------------
-def check(s, clock, pi, typed):
+def check(s, clock, pi, typed, model=None):
     """(changes, problems) of typed card values: changes [(key, old, new)] in the card's units ('ratings.<field>'
     for a rating), problems [{key, text}] of every wrong field, in the card's order. A value as on his card is no
     change. A number a teammate wears and a fourth letter are allowed (the game plays them; Verify warns)."""
@@ -467,7 +467,40 @@ def check(s, clock, pi, typed):
             bad(f'ratings.{f}', f'{label}: {meta.low}-{top}.')
         elif n != now['ratings'][f]:
             changes.append((f'ratings.{f}', now['ratings'][f], n))
+    if v.get('ovr') not in (None, '') and table and not changes_rated(changes):
+        ovr_changes(s, pi, table, v['ovr'], now, changes, problems, model)
     return changes, problems
+
+
+def changes_rated(changes):
+    return any(k.startswith('ratings.') for k, _o, _n in changes)
+
+
+def ovr_changes(s, pi, table, typed_ovr, now, changes, problems, model=None):
+    """A typed OVR (1.02 O7) becomes ordinary ratings changes: the smallest move of his playerstyle's positive-weight
+    ratings that gives the target (ratings.reach_overall), with the same limits as the ratings boxes. Typed ratings
+    win: they are the changes already in `changes`, and this runs only without them (the preview says what OVR they
+    give). An OVR the solver cannot reach is a problem, with the nearest reachable one."""
+    n = _whole(typed_ovr)
+    if n is None or not 0 <= n <= 99:
+        problems.append({'key': 'ovr', 'text': 'Overall goes from 0 to 99.'})
+        return
+    _, _, ai = s.ai(s.bio(pi)[1])
+    if not ai or n == ai.get('skill_overall'):
+        return
+    if model is None:
+        model = ratings.Model.fit(s.db[table])
+    limits = {}
+    for f in now['ratings']:
+        meta = s.db[table].by_name[f]
+        limits[f] = (meta.low, min(99, meta.low + (1 << meta.depth) - 1))
+    res = ratings.reach_overall(model, dict(ai), n, limits=limits, candidates=set(now['ratings']))
+    if not res['reached']:
+        problems.append({'key': 'ovr', 'text': f"Overall {n} cannot be reached with his ratings: the nearest is "
+                                               f"{res['ovr']}."})
+        return
+    for f, new in sorted(res['ratings'].items()):
+        changes.append((f'ratings.{f}', ai[f], new))
 
 
 # --- writing -------------------------------------------------------------------------------------------------------

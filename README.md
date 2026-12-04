@@ -38,7 +38,8 @@ Questions, news and help: **[gg.puckpeak.com](https://gg.puckpeak.com)**
 - 👕 **Today's look.** NHL 27 kits and equipment, NHL.com photos and logos, club logos and kits: all on from the
   start, downloaded by the app the first time it finds NHL 19 (about 650 MB). Switch off what you do not want.
 - ✏️ **A full roster editor.** Players, numbers, ratings, lines, strategies, jerseys and gear, contracts and the
-  salary cap, free agents. Save stops only what would corrupt the roster or crash the game.
+  salary cap, free agents. Save stops only what would corrupt the roster or crash the game. Or edit it in
+  Excel: export, change, import with a preview.
 - 🎛 **Controllers and keyboard.** Map any pad, or play on keyboard and mouse, from inside the app.
 - 🔒 **Safe.** Your game files are only read, every save is backed up first, and **Unpatch** puts everything back.
   The app updates itself.
@@ -65,6 +66,34 @@ Step by step: [QUICKSTART.md](QUICKSTART.md).
 Crash reports: when NHL 19 crashes, Overtime sends the game's log (scrubbed), the app and emulator versions, the CPU
 and your ShadNet account number to the Overtime server, which keeps them 30 days at most. Turn it off in
 Multiplayer > Advanced > Reports. The **Logs** button shows every log in one place.
+
+## 📊 Edit your roster in Excel
+
+Roster tab, **Export to spreadsheet** writes your roster as one `.xlsx` workbook (or a CSV zip for Sheets, LibreOffice
+or scripts). Edit it, then **Import spreadsheet** reads it back. A preview lists what will change and what is refused,
+with the sheet, row and column. Nothing changes until **Apply**, and **Take back import** drops everything the import
+changed. Save keeps the changes like your other edits.
+
+- **About** (read only): format, app version, roster fingerprint, export time and a legend.
+- **Players** (key: Game id): grey columns are read only (Game id, Player index, name and birth at export, age).
+  Editable: first and last name, Number, Position, Shoots, Letter (C, A or blank), Born (YYYY-MM-DD), Country,
+  Height (cm), Weight (kg), Cap hit ($M), Years, Two-way (one-way or two-way), Potential (a word from the list),
+  Team (an abbreviation or FA: a new team is a trade).
+- **Skater ratings** and **Goalie ratings** (key: Game id): the card's rating labels; **OVR** is editable and moves
+  the ratings that make it (the ratings win when both change); the skill summaries are read only.
+- **Lines** (key: Team id): one row per team, one column per place. A cell reads `#87 Crosby`; the number, a last
+  name that is unique on the team, or `id 1234` (the game id) also work. To move a player, blank his old cell.
+- **Strategy** (key: Team id): the Strategy tab's choices as words and its sliders as numbers.
+- **Teams** (key: Team id): the three team colours as RRGGBB. Names are read only (League maker owns them).
+- **Settings**: one row per option, with its value, what is allowed and where it is in the app: the emulator options
+  Setup shows, the Patch switches and the app's own preferences. They are imported only when you tick **Also import
+  Settings** in the preview. This PC's audio devices and GPU are listed for reading only. Paths, sign-in, the server,
+  crash report consent and your multiplayer name are never in the file.
+
+Blank cells change nothing, and so does a row you delete. Rows match by Game id and Player index, never by name; a
+row whose name or birth no longer match its export says "export again". Formulas are refused: paste as values.
+Files over 5 MB are refused. The preview also lists the Verify problems the import would add. Trades, strategy and
+colours are not kept after a roster update (as when you make them in the tabs).
 
 ## What you need
 

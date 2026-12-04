@@ -24,7 +24,7 @@ import zipfile
 
 from overtime_core import overlay
 
-from . import crashreport as CR, gamelogs, gamesetup, gpuinfo, jobs, launch, paths
+from . import careercheck, crashreport as CR, gamelogs, gamesetup, gpuinfo, jobs, launch, paths
 from .registry import Part
 from .. import VERSION
 
@@ -103,7 +103,15 @@ class LogsCtl(Part):
         out = {'open': shown, 'last': self._last(), **job, 'reports_on': self._reports_on(), 'files': []}
         if shown:
             out['files'] = [{k: f[k] for k in ('id', 'label', 'group', 'size', 'when', 'pick')} for f in self._files()]
+            out['careers'] = self._careers()
         return out
+
+    def _careers(self):
+        """The Careers line(s): the career check's findings in plain words (read-only; the saves are never written)."""
+        game_dir = getattr(self.ctl, 'game_dir', None)
+        if not game_dir:
+            return ['Careers: find NHL 19 in Setup to check the career saves.']
+        return careercheck.logs_lines(careercheck.saves_for(self._emu()), game_dir)
 
     def _reports_on(self):
         mp = self._mp()

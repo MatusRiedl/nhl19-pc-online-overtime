@@ -77,6 +77,17 @@ def label_of(emu):
     return BRANCH_LABELS.get(branch) or f'shadPS4 ({branch[:24]})'
 
 
+OURS = ('Overtime Native v3', 'Overtime Native v2', 'Overtime Native v1', 'Kravickas')
+
+
+def custom(emu):
+    """1.02 C8: True for an install's 'emu' text ('<branch>.<rev7>') of a build Overtime neither makes nor ships (a
+    player's own, upstream shadPS4's main): its crashes may be the build's own. False for ours and Kravickas's, None
+    when the text cannot be read."""
+    label = label_of(emu)
+    return None if not label else label not in OURS
+
+
 def exe_path(build=KRAVICKAS):
     if build == NIGHTLY:        # retired: no folder is made for it (app_dir would make one)
         return os.path.join(paths.app_home(), *RETIRED_FOLDER, packdownload.EMULATOR_EXE)

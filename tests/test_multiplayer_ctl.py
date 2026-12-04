@@ -570,6 +570,7 @@ class Rig:
         monkeypatch.setattr(overlay, 'set_menus', self.set_menus)
         monkeypatch.setattr(launch, 'start', self.start)
         monkeypatch.setattr(keypress, 'cross_key', lambda emu: 'n')
+        monkeypatch.setattr(keypress, 'works', lambda: True)    # the presses as on Windows, on every CI system (L7)
         # NHL 19's player has a ShadNet sign-in and the log says nothing against it (tests below change these)
         self.player = {'shadnet': True, 'npid': 'Me', 'password': True}
         self.logs = []                  # shadnet_log answers in turn (then the last one)
@@ -760,6 +761,7 @@ def test_a_stale_hook_is_cleared_only_while_the_game_is_off(mp, monkeypatch):
 
 
 def test_the_card_follows_the_games_progress(mp, monkeypatch):
+    monkeypatch.setattr(keypress, 'works', lambda: True)    # the app presses READY, as on Windows (L7)
     start_lobby(mp)
     mp.lobby = {**mp.service.lobby, 'state': 'launching',
                 'players': [{'name': 'iksperial', 'ready': True, 'stage': 'lobby', 'roster': 'ok'},
@@ -809,6 +811,7 @@ class Clock:
 
 def ready_rig(mp, monkeypatch, **kw):
     monkeypatch.setattr(keypress, 'cross_key', lambda emu: 'n')
+    monkeypatch.setattr(keypress, 'works', lambda: True)        # the presses as on Windows, on every CI system (L7)
     mp.game = {'phase': 'title', 'note': '', 'manual': False}
     return Clock(mp, **kw)
 
@@ -1711,6 +1714,105 @@ def test_one_game_seen_by_both_watchers_is_handled_once(mp, tmp_path, monkeypatc
     mp.after_game('shadPS4.exe', 'play')
     mp.after_game('shadPS4.exe', 'lobby')
     assert [b['reason'] for b in sent.bodies] == ['crash'] and len(MC.gamelogs.entries()) == 1
+
+
+class LobbyProc:
+    """launch.start's process of a lobby game (1.02 C6): poll gives its exit code after `ended_at` looks, wait at once."""
+
+    def __init__(self, code, ended_at=1):
+        self.code, self.looks, self.ended_at = code, 0, ended_at
+
+    def poll(self):
+        self.looks += 1
+        return self.code if self.looks > self.ended_at else None
+
+    def wait(self, timeout=None):
+        return self.code
+
+
+def _lobby_game(mp, monkeypatch, tmp_path, log_text, proc, running=(True, False)):
+    _log(tmp_path, monkeypatch, log_text)
+    mp.reports, mp.reports_asked = True, True
+    mp.game_proc = proc
+    seq = list(running)
+    mp.running = lambda: seq.pop(0) if seq else False
+    mp._watch('shadPS4.exe', hooked=False)
+
+
+def test_a_lobby_game_that_ends_with_a_crash_code_is_a_crash_without_a_fault_line(mp, tmp_path, monkeypatch):
+    """1.02 C6: the 1.01 Threes lobby games (reports pcfq5nhtbs, ykudbhob5l, qco4jlfhbh) ended with no fault line."""
+    sent = Sent(monkeypatch)
+    _lobby_game(mp, monkeypatch, tmp_path, CLEAN, LobbyProc(3221226505))
+    assert [b['reason'] for b in sent.bodies] == ['crash']
+    assert sent.bodies[0]['meta']['exit_code'] == 3221226505 and sent.bodies[0]['meta']['start'] == 'lobby'
+    kept = MC.gamelogs.entries()
+    assert kept[0]['crashed'] and kept[0]['kind'] == 'emulator stopped itself' and kept[0]['exit_code'] == 3221226505
+    assert mp.game_proc is None
+
+
+def test_a_lobby_game_closed_normally_is_no_crash_whatever_its_log_had(mp, tmp_path, monkeypatch):
+    sent = Sent(monkeypatch)
+    _lobby_game(mp, monkeypatch, tmp_path, CRASH_LOG, LobbyProc(0))
+    assert [b['reason'] for b in sent.bodies] == [] and [e['crashed'] for e in MC.gamelogs.entries()] == [False]
+
+
+def test_a_launcher_that_ended_while_the_game_ran_gives_no_exit_code(mp, tmp_path, monkeypatch):
+    """An AppImage that unpacks itself: launch.start's process ends at once and NHL 19 runs on under another one."""
+    sent = Sent(monkeypatch)
+    _lobby_game(mp, monkeypatch, tmp_path, CRASH_LOG, LobbyProc(0, ended_at=0), running=(True, True, False))
+    assert [b['reason'] for b in sent.bodies] == ['crash']     # judged by its log alone
+    assert sent.bodies[0]['meta']['exit_code'] is None
+
+
+def test_a_lobby_game_without_a_process_is_judged_by_its_log(mp, tmp_path, monkeypatch):
+    sent = Sent(monkeypatch)
+    _lobby_game(mp, monkeypatch, tmp_path, CLEAN + CLEAN * 30, None)
+    assert sent.bodies == [] and [e['crashed'] for e in MC.gamelogs.entries()] == [False]
+    assert MC._exit_code(None) is None
+
+
+def _played_lobby(mp):
+    start_lobby(mp)
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()                                        # the match was on while the game ran
+
+
+def test_a_lobby_whose_game_crashed_after_the_match_stays_to_start_it_again(mp, tmp_path, monkeypatch):
+    """1.02 B2 (a tester: "the winner gets booted back to the overtime app and isnt able to return into the lobby"):
+    the Ones game closed by itself after the result; the app left the lobby, so its player could not rejoin."""
+    Sent(monkeypatch)
+    _played_lobby(mp)
+    _lobby_game(mp, monkeypatch, tmp_path, CLEAN, LobbyProc(3221226505))
+    v = mp.view()
+    assert v['lobby'] is not None and v['closed'] == '' and mp.token == 'secret-token'
+    assert not any(c[0] == 'leave' for c in mp.service.calls)
+    assert v['game']['phase'] == 'ended' and v['game']['note'] == MC.CRASHED_AFTER_GAME
+    mp.lobby['state'] = 'matched'
+    assert mp.view()['game']['again'] is True
+
+
+def test_a_lobby_whose_game_closed_normally_after_the_match_still_closes(mp, tmp_path, monkeypatch):
+    Sent(monkeypatch)
+    _played_lobby(mp)
+    _lobby_game(mp, monkeypatch, tmp_path, CRASH_LOG, LobbyProc(0))
+    assert mp.view()['lobby'] is None and mp.view()['closed'] == MC.CLOSED_AFTER_GAME
+    assert mp.service.calls[-1] == ('leave', 'K7M2Q', 'secret-token')
+
+
+def test_after_game_says_whether_the_game_crashed(mp, tmp_path, monkeypatch):
+    Sent(monkeypatch)
+    mp.reports, mp.reports_asked = True, True
+    _log(tmp_path, monkeypatch, CLEAN)
+    assert mp.after_game('shadPS4.exe', 'lobby', exit_code=3221226505) is True
+    assert mp.after_game('shadPS4.exe', 'lobby', exit_code=3221226505) is None     # the same end again: handled
+    _log(tmp_path, monkeypatch, CLEAN)
+    assert mp.after_game('shadPS4.exe', 'lobby', exit_code=0) is False
+    assert mp.after_game('', 'lobby') is None
+
+
+@pytest.mark.parametrize('proc', [LobbyProc(True), LobbyProc('0')])
+def test_an_exit_code_that_is_not_a_number_is_none(proc):
+    assert MC._exit_code(proc) is None
 
 
 def test_a_crash_with_reports_off_is_kept_and_points_to_logs(mp, tmp_path, monkeypatch):

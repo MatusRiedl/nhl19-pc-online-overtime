@@ -157,6 +157,109 @@ class Model:
         return {t: max(0, min(TOP, round(sum(a * b for a, b in zip(w[t], x))))) for t in self.targets}
 
 
+# --- the OVR solver (1.02 O7) ------------------------------------------------------------------
+REACH_STEPS = 200   # the rounding nudge's cap: an overshoot cannot cycle past it
+
+
+def stored_after(model, row, new):
+    """The stored overall after `new` ratings, as Roster's write computes it: his skill_overall moves by the Model's
+    change (each side rounded, 0-99 clamped)."""
+    before = dict(row)
+    after = dict(row, **new)
+    delta = model.predict(after)['skill_overall'] - model.predict(before)['skill_overall']
+    return max(0, min(TOP, row['skill_overall'] + delta))
+
+
+def reach_overall(model, row, target, limits=None, candidates=None):
+    """The ratings that make a player's stored OVR (skill_overall) `target`.
+
+    Returns {'ratings': {c_* field: new value} (changed fields only), 'ovr': the stored OVR those give, 'target',
+    'reached'}. `ovr` is the nearest reachable value when `reached` is False.
+
+    The move is the smallest one (least sum of squares) over the positive-weight c_* of the player's playerstyle
+    line (the all-players line when his type has none), so each rating moves in proportion to its weight. A rating
+    that hits its limit (`limits` {field: (low, high)}, default 0-99) is held there and the rest share what is left.
+    The moves are rounded, then one point at a time goes to the highest-weight free rating (ties by field name)
+    until the stored OVR matches. The best state seen is kept, so an overshoot never cycles.
+    """
+    target = int(target)
+    limits = limits or {}
+    style = row.get('playerstyle')
+    line = model.lines.get(style, model.lines.get(None))
+    weights = dict(zip(model.inputs, line['skill_overall'][:-1]))
+    allowed = [f for f in model.inputs if weights[f] > 0 and (candidates is None or f in candidates)]
+
+    def lim(f):
+        return limits.get(f, (0, TOP))
+
+    def result(new, ovr):
+        changed = {f: v for f, v in new.items() if v != row[f]}
+        return {'ratings': changed, 'ovr': ovr, 'target': target, 'reached': ovr == target}
+
+    current = row['skill_overall']
+    if target == current:
+        return result({}, current)
+    need = float(target - current)
+
+    pool = sorted(allowed)
+    moves = {}
+    remaining = need
+    while pool:
+        denom = sum(weights[f] ** 2 for f in pool)
+        if denom <= 0:
+            break
+        step = {f: remaining * weights[f] / denom for f in pool}
+        over = {}
+        for f in pool:
+            lo, hi = lim(f)
+            v = row[f] + step[f]
+            if v < lo:
+                over[f] = lo - row[f]
+            elif v > hi:
+                over[f] = hi - row[f]
+        if not over:
+            moves.update(step)
+            break
+        for f, d in over.items():
+            moves[f] = d
+            remaining -= weights[f] * d
+        pool = [f for f in pool if f not in over]
+
+    new = {}
+    for f in sorted(moves):
+        lo, hi = lim(f)
+        new[f] = max(lo, min(hi, round(row[f] + moves[f])))
+    new = {f: v for f, v in new.items() if v != row[f]}
+
+    def ovr(state):
+        return stored_after(model, row, state)
+
+    best_state, best_ovr = new, ovr(new)
+    order = sorted(allowed, key=lambda f: (-abs(weights[f]), f))
+    state = dict(new)
+    for _ in range(REACH_STEPS):
+        here = ovr(state)
+        if here == target:
+            best_state, best_ovr = state, here
+            break
+        up = here < target
+        pick = None
+        for f in order:
+            cur = state.get(f, row[f])
+            lo, hi = lim(f)
+            if (up and cur < hi) or (not up and cur > lo):
+                pick = f
+                break
+        if pick is None:
+            break
+        cur = state.get(pick, row[pick])
+        state = dict(state, **{pick: cur + (1 if up else -1)})
+        state = {f: v for f, v in state.items() if v != row[f]}
+        if abs(ovr(state) - target) < abs(best_ovr - target):
+            best_state, best_ovr = dict(state), ovr(state)
+    return result(best_state, best_ovr)
+
+
 # --- matching and writing ----------------------------------------------------------------------
 def _birth(b):
     return f"{b['year'] + 1900:04d}-{b['month'] + 1:02d}-{b['day'] + 1:02d}"

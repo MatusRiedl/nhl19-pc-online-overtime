@@ -1013,8 +1013,9 @@ class SetupController(Part):
         if running:
             return {'can': False, 'text': 'NHL 19 is running', 'why': 'NHL 19 is running.', 'progress': None}
         if not game_ok:
-            return {'can': False, 'text': 'Play NHL 19', 'why': 'Find NHL 19 first: press Find game in Setup.',
-                    'progress': None}
+            problem = ((self.found or {}).get('game') or {}).get('problem')
+            why = f'NHL 19 cannot start: {problem}.' if problem else 'Find NHL 19 first: press Find game in Setup.'
+            return {'can': False, 'text': 'Play NHL 19', 'why': why, 'progress': None}
         if c.busy:
             return {'can': False, 'text': 'Play NHL 19', 'why': waiting(c.busy), 'progress': None}
         return {'can': True, 'text': 'Play NHL 19', 'why': f'Starts NHL 19 on the {self._build_label()} build.',
@@ -1121,7 +1122,7 @@ class SetupController(Part):
         signed in?), then only whether it still runs. Its exit ends 'running', so the Play button and the patch tab's
         "shadPS4 runs" come back (they stayed greyed after a game longer than the log window)."""
         end = time.monotonic() + PLAY_WATCH_SECONDS
-        info, pad_told = None, False
+        info, pad_told, own = None, False, True
         while True:
             time.sleep(5)
             reading = time.monotonic() < end
@@ -1129,6 +1130,10 @@ class SetupController(Part):
                 info = launch.check(emu)
                 pad_told = pad_told or self._pad_hint(emu)
             exited = proc.poll() is not None
+            if exited and own and overlay.emulator_running():
+                own = False     # 1.02: it ended while NHL 19 runs on (a launcher): its exit code is not the game's
+            if not own:
+                exited = not overlay.emulator_running()
             with self.ctl.lock:
                 was = (self.play or {}).get('state')
                 self.play = {'state': 'ended' if exited else 'running', 'pid': proc.pid, 'log': info}
@@ -1141,7 +1146,7 @@ class SetupController(Part):
                 # are in ctl.parts): no report ever went after Play, the first-run one on Linux included.
                 mp = (getattr(self.ctl, 'parts', None) or {}).get('multiplayer')
                 if mp is not None:
-                    mp.after_game(emu, 'play', exit_code=getattr(proc, 'returncode', None))
+                    mp.after_game(emu, 'play', exit_code=getattr(proc, 'returncode', None) if own else None)
                 return
             if reading or was != 'running':
                 self.ctl.changed('setup', 'app')
@@ -2830,8 +2835,10 @@ class SetupController(Part):
                         'NHL 19 is running. Close it before you save or delete a roster.')
         if build is None:
             return tile('emulator', 'Found', 'good', 'Found shadPS4. It does not say which version it is.')
+        theirs = boost.custom(f"{build['branch']}.{build['rev'][:7]}")     # 1.02 C8
+        note = " Not an Overtime build: crashes on it may be the build's own." if theirs else ''
         return tile('emulator', build['version'], 'good',
-                    f"Found shadPS4 {build['version']} ({build['branch']}, {build['rev'][:7]}).")
+                    f"Found shadPS4 {build['version']} ({build['branch']}, {build['rev'][:7]}).{note}")
 
     def _game_tile(self, f, tile):
         game = f.get('game') or {}

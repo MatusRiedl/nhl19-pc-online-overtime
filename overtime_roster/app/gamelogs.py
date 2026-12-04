@@ -45,11 +45,12 @@ def _load(where):
     return [r for r in rows if isinstance(r, dict) and isinstance(r.get('name'), str) and NAME.match(r['name'])]
 
 
-def _facts(text):
-    """The index facts read from a log's text (crash line, kind, saves, lines)."""
-    crashed = CR.crashed(text)
-    return {'crashed': crashed, 'line': CR.crash_line(text) if crashed else '',
-            'kind': CR.crash_kind(text) if crashed else '', 'saves': CR.saves_in(text),
+def _facts(text, exit_code=None):
+    """The index facts read from a log's text and its exit code (1.02 C6: crashreport.crashed's rule): crash line,
+    kind, saves, lines."""
+    crashed = CR.crashed(text, exit_code)
+    return {'crashed': crashed, 'line': CR.crash_line(text, exit_code) if crashed else '',
+            'kind': CR.crash_kind(text, exit_code) if crashed else '', 'saves': CR.saves_in(text),
             'lines': text.count('\n') + (0 if text.endswith('\n') else 1)}
 
 
@@ -116,9 +117,9 @@ def keep(src, text=None, extra=(), source='', exit_code=None, where=None):
                 if row.get('src') == key and os.path.isfile(os.path.join(where, row['name'])):
                     return row, False
             name = _name(where, st.st_mtime, {r['name'] for r in rows})
-            # the log's crash lines only (_facts): the exit code is recorded, not judged (a normal close's code is not
-            # measured yet, and the app's own stop of shadPS4 ends it with a code too)
-            facts = _facts(text)
+            # 1.02 C6: judged with its exit code (0 = a normal close, as the 1.01 reports showed); the app's own stop of
+            # shadPS4 comes here as 'restart' without one
+            facts = _facts(text, exit_code if source != 'restart' else None)
             facts['line'] = CR.scrub(facts['line'], extra)   # shown in the window and in Copy summary, like the file
             entry = {'name': name, 'src': key, 'when': int(st.st_mtime), 'source': source or '',
                      'exit_code': exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None,

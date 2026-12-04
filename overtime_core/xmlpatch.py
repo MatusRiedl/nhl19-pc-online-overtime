@@ -15,7 +15,12 @@ loaded eboot only. `build` makes the file from the FEATURES table below; `build(
               31 for list type 0/1 in a mode of league type NHL becomes 32 (its NHL and AHL comps), so Seattle and Utah
               get their own calendars there; a Season of another league type keeps its count (C32,
               docs/notes/32teams-everywhere.md: lab runs c32c, c32d, c32e). Local only (offline mode creation)
-  bap32       Seattle in Be a Pro: Choose Team keeps the expansion team (399) and a Be a Pro league is built with 32
+  daily_count a count guard in the Franchise daily per-team update (0x4214850): the 32nd club's record is never filled,
+              its adjustments can go negative and the signed count then loops a vector push until the game runs out of
+              memory (eboot+0x2b2ccbf on the first sim day of a C32 career). The count becomes the sum of the entries
+              above 0, as the reader after it counts; unchanged when none is negative, as with the stock 31 clubs
+              (F6f, docs/notes/classic32-sim-crash.md: run r15). Local only (offline Franchise days)
+  bap32      Seattle in Be a Pro: Choose Team keeps the expansion team (399) and a Be a Pro league is built with 32
               teams (NHL and AHL) while the 32-team switch is live; with the overlay league layer's Be a Pro Lua
               (overlay.BAP_PATHS). Goes off with the switch (expansion32_off) (docs/notes/nhl19-32teams-re.md, run c2)
   replays60   replays, celebrations, cinematics and menus at 60 fps: the video-out flip rate is forced to every vblank
@@ -91,6 +96,7 @@ WOC_UNLOCK_TITLE = 'WoC: every customization item unlocked'
 CHEL_MAX_TITLE = 'WoC: every attribute of a created player at 99'
 ONES_TWO_TITLE = 'Ones: two players can start a match'
 CLASSIC32_TITLE = 'C32: 32 clubs in Classic Franchise and Season'
+DAILY_COUNT_TITLE = 'F6f: count guard in the Franchise daily per-team update'
 # the player class kernel's two attribute store loops (0x43597f0): goalie 0x435a400, skater 0x435a7c0
 CHEL_MAX_LOOPS = ('0x475A400', '0x475A7C0')
 # 0.99.1 (owner 2026-11-23: "give option to players in lobby to choose the stats for players"): the host of a World of
@@ -282,6 +288,18 @@ FEATURES = {
          ('0x5AEB1E0', '85C0750F4969C758010000418B84069402000083F81F7505E923FEFFFFC3'),
          ('0x5AEB020', '83F901771A4183BE400E0000007510488B155AF785004885D20F85A50F0000C3'),
          ('0x5AEBFE4', '807A29007411B0204969D7580100004189841694020000C3')]),
+    'daily_count': Feature(
+        DAILY_COUNT_TITLE,
+        """  <!-- The Franchise daily per-team update 0x4214850 stores 4 groups of 4 entries (a u16 of the team's 32-byte record
+       at [mgr+0xa0760] + team*32 plus an int from 0x4229b60) and sums them into edi (0x4214f70..0x421501b); edi is the
+       count of rand() values pushed at 0x42150e0 (movsxd rsi, edi). The manager (0x24fc430) zeroes all 32 records and
+       the 32nd is never filled, so its adjustments can be negative: count -326 (run r15) never ends the push loop
+       and the vector doubles to a 512 MB FE::GameModes request (OOM handler, 0xc0000005 at 0x2b2ccbf). The reader
+       0x4215270 takes only entries above 0. Hook 0x4215021 (mov eax, [rsp+0xa0]) -> cave 0x56ebf80: edi = the sum of
+       the entries above 0 (group data at [[rsp+0x6f8] + g*0x48 + 8]), then the hooked mov, back to 0x4215028. -->""",
+        [('0x4615021', 'E95A6F4D019090'),
+         ('0x5AEBF80', '488B8424F806000031FFB904000000488B50088B3285F6780201F78B720485F6780201F78B720885F6780201F7'
+                       '8B720C85F6780201F74883C048FFC975D18B8424A0000000E95E90B2FE')]),
     'bap32': Feature(
         BAP32_TITLE,
         """  <!-- Be a Pro's Choose Team job (0x14827b0) sends Context "Exhibition"; its lea at 0x1482899 points at the job's
@@ -321,15 +339,15 @@ FEATURES = {
 # bap32 and expansion32 stay last: DEFAULT[:-2] is the patch without the 32-team switch (xmlpatch.expansion32_off)
 DEFAULT = ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
            'res4320', 'compute_off', 'threes_rewards', 'crossvendor', 'woc_unlock', 'chel_max', 'ones_two', 'ledger_cap',
-           'classic32', 'bap32', 'expansion32')
+           'classic32', 'daily_count', 'bap32', 'expansion32')
 # DEFAULT for an eboot the cross-vendor block does not name (for_eboot): the same file without it
 NO_CROSSVENDOR = tuple(f for f in DEFAULT if f != 'crossvendor')
 # what earlier versions wrote: repoint takes such a file as its own and writes today's DEFAULT (a player's next Play
 # brings new blocks in without Patch). The third is 0.80.0's DEFAULT (also 0.81.0's NO_CROSSVENDOR), the last 0.81.0's
 # DEFAULT (a candidate testers ran; neither has res720), the fifth 0.90.0's (no woc_unlock), the sixth and seventh
 # 0.98.0's DEFAULT and NO_CROSSVENDOR (no chel_max), the eighth and ninth 0.99.1's (no res2160 / res2880 / res4320 / compute_off:
-# 0.99.2, Kravickas's PR #4), the next two 0.99.2's (no ones_two), and the last two 1.00.0's first candidates
-# (no classic32).
+# 0.99.2, Kravickas's PR #4), the next two 0.99.2's (no ones_two), the next two 1.00.0's first candidates
+# (no classic32), and the last two 1.00.0's and 1.01.0's (no daily_count).
 EARLIER = (('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'ledger_cap', 'bap32', 'expansion32'),
            ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'ledger_cap', 'bap32', 'expansion32'),
            ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'threes_rewards', 'ledger_cap',
@@ -356,7 +374,13 @@ EARLIER = (('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'ledger_cap', 'bap32'
             'ledger_cap', 'bap32', 'expansion32'),
            ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
             'res4320', 'compute_off', 'threes_rewards', 'woc_unlock', 'chel_max', 'ones_two', 'ledger_cap', 'bap32',
-            'expansion32'))
+            'expansion32'),
+           ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
+            'res4320', 'compute_off', 'threes_rewards', 'crossvendor', 'woc_unlock', 'chel_max', 'ones_two',
+            'ledger_cap', 'classic32', 'bap32', 'expansion32'),
+           ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
+            'res4320', 'compute_off', 'threes_rewards', 'woc_unlock', 'chel_max', 'ones_two', 'ledger_cap', 'classic32',
+            'bap32', 'expansion32'))
 # the Resolution choice: 1080 is the game's own (no block on), the others one block each
 RESOLUTION_BLOCKS = {720: RES720_TITLE, 1440: RES1440_TITLE, 2160: RES2160_TITLE, 2880: RES2880_TITLE,
                      4320: RES4320_TITLE}
@@ -621,12 +645,13 @@ def has_ones_two(text):
 # (Setup's Apply everywhere, 0.91.1: how often a frame is shown, like shadPS4's vblank, which players already mix
 # online), Be a Pro (offline only, off with the league switch), the Threes unlock guard (only a lookup that would crash
 # changes), the WoC item unlock (menus only), Ones with two players (only a setup check that would refuse the match
-# changes; each game makes that check itself), 32 clubs in Classic Franchise and Season (offline mode creation only)
+# changes; each game makes that check itself), 32 clubs in Classic Franchise and Season (offline mode creation only),
+# the Franchise daily count guard (offline Franchise days; only a count that would loop forever changes)
 # and the server's name (one lobby is one server, whatever name or address
 # the app was given).
 LOCAL_ONLY_TITLES = (RES1440_TITLE, RES720_TITLE, RES2160_TITLE, RES2880_TITLE, RES4320_TITLE, COMPUTE_OFF_TITLE,
                      REPLAYS60_TITLE, BAP32_TITLE, THREES_REWARDS_TITLE, WOC_UNLOCK_TITLE, ONES_TWO_TITLE,
-                     CLASSIC32_TITLE)
+                     CLASSIC32_TITLE, DAILY_COUNT_TITLE)
 # Local blocks a lobby match leaves out (matchsetup.local_blocks), so every app-lobby match plays without them: Compute
 # off is offline only until a pair run shows two games with and without it stay in step (owner 2026-11-23). Open
 # matchmaking from the game's own menus pairs on the base version only, so there a game Played with it keeps it.

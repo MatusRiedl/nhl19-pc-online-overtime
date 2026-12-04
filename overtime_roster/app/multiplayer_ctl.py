@@ -43,6 +43,7 @@ BOOT_WAIT = 60          # seconds from start to the first title press (docs/note
 TITLE_GAP = 20          # seconds between the two title presses
 WATCH_POLL = 2.0
 APP_STOP_WINDOW = 120.0  # a Play game's end this soon after the app stopped NHL 19 for a lobby is that stop, not a game end
+EXIT_WAIT = 5.0         # seconds a closed lobby game's process gets to give its exit code (1.02 C6)
 UNHOOK_WAIT = 900.0     # seconds the hook's removal waits for a job writing the overlay (a Patch after the match)
 LINK_POLL = 2.0         # seconds between link asks for a game started from Play (watch_open_link)
 LINK_STALE = 10.0       # ... figures older than this are an ended match's: no readout
@@ -80,6 +81,25 @@ CAPS = ('match_setup',      # 0.80: this app makes a match-only setup at Ready (
         'amd_math')         # 0.80.1: on an Intel PC that setup turns on shadPS4's AMD math (matchsetup.AMD_MATH_KEY)
 
 
+def _ended(proc):
+    """The process has ended (and is reaped: poll). Never raises."""
+    try:
+        return proc.poll() is not None
+    except Exception:   # noqa: BLE001 (a stand-in or a closed handle)
+        return False
+
+
+def _exit_code(proc):
+    """The exit code of the lobby's own start (1.02 C6: a lobby game's end is judged like Play's), None without one."""
+    if proc is None:
+        return None
+    try:
+        code = proc.wait(timeout=EXIT_WAIT)
+    except Exception:   # noqa: BLE001 (TimeoutExpired, a stand-in)
+        return None
+    return code if isinstance(code, int) and not isinstance(code, bool) else None
+
+
 def output_files():
     """{launch.OUTPUT: text} of the last game's emulator output for a report (Linux and macOS, plan L6), else None."""
     text = launch.read_output()
@@ -113,6 +133,7 @@ COUNTDOWNS = (60, 120, 180, 300)     # the host's countdown lengths (the server'
 OLD_SERVER_COUNTDOWN = 'This server has no lobby countdown yet (it needs the 0.96.0 server update).'
 # 0.97.0 (owner 2026-11-15): a lobby whose match was played closes when NHL 19 closes; it has no use after its game
 CLOSED_AFTER_GAME = 'Your game is over. Create a new lobby to play again.'
+CRASHED_AFTER_GAME = 'NHL 19 closed unexpectedly. Press Start the game again to rejoin, or leave the lobby.'
 # what to press in NHL 19 for each mode a CHEL lobby plays (the drop-in modes walk it by themselves, CHEL_WALK; the
 # card shows it for a walk that stops). The EASHL steps are the walk's own path (lab 2026-11-14, woc.md "auto-walk")
 CHEL_PATHS = {RU.CHEL_DROPIN: ('World of Chel', 'Play', 'EASHL', 'Drop-in 6s'),
@@ -223,6 +244,7 @@ class MultiplayerCtl(Part):
         self.sleep = time.sleep
         self.now = time.time
         self.app_stopped = -APP_STOP_WINDOW     # when the app last stopped NHL 19 for a lobby (_restart_for_hook)
+        self.game_proc = None   # the process of the lobby's own start (launch.start): its exit code judges the end
         self.running = overlay.emulator_running
         self.stop_emulator = launch.stop_emulator
         self.make_hud = lambda: hud.Hud(hud.emulator_rect, on_hotkey=self._hotkey, hotkeys=hud.PHRASE_KEYS)
@@ -1592,7 +1614,8 @@ class MultiplayerCtl(Part):
             before = (gamesetup.shadnet_log(user) or {}).get('when')
             try:
                 self._phase('starting')
-                launch.start(emu, game_dir)
+                self.game_proc = None
+                self.game_proc = launch.start(emu, game_dir)
             except BaseException:
                 self._unhook(game_dir)
                 raise
@@ -1700,7 +1723,8 @@ class MultiplayerCtl(Part):
                 overlay.set_menus(game_dir, self._hook_opts(rules, user))     # on the match view: the player's files stay
                 before = (gamesetup.shadnet_log(user) or {}).get('when')
                 self._phase('starting')
-                launch.start(emu, game_dir, patch_file=got['patch'], exe=exe)
+                self.game_proc = None
+                self.game_proc = launch.start(emu, game_dir, patch_file=got['patch'], exe=exe)
             self.hooked = self._hook_key()
             # the key map, sign-in log and config are the player's own data folder's (the copy runs on it)
             self._titles(emu, lambda: self._signed_in(user, before))
@@ -1821,22 +1845,36 @@ class MultiplayerCtl(Part):
                 manual = (self.game or {}).get('manual', False)
             self._phase('running', manual=manual)
             self._hud_call('ping')
+        proc, own = self.game_proc, True
         while self.running():
+            # each look also reaps it (Linux/macOS list an unreaped process as running)
+            if proc is not None and _ended(proc) and own and self.running():
+                own = False     # it ended while NHL 19 runs on: a launcher (an AppImage unpacking itself), not the game
             self.sleep(WATCH_POLL)
         self._phase('ended', 'NHL 19 closed.')
         self._spawn(self._history_job, 'mp-history')    # a result may have arrived while the game ran
-        self.after_game(emu, 'lobby')
-        self._close_after_game()
+        code = _exit_code(proc) if own else None
+        if self.game_proc is proc:
+            self.game_proc = None
+        crashed = self.after_game(emu, 'lobby', exit_code=code)
+        self._close_after_game(crashed=bool(crashed))
 
-    def _close_after_game(self):
+    def _close_after_game(self, crashed=False):
         """NHL 19 closed after this lobby's match was on (0.97.0, owner): the lobby has no use any more, so the app
         leaves it and says to create a new one. A start that failed or a game closed before the match keeps it (Start
-        the game again). The reports (after_game) read the history, not the lobby, so they still find the match."""
+        the game again). The reports (after_game) read the history, not the lobby, so they still find the match.
+        1.02 B2 (a tester: "the winner gets booted back to the overtime app and isnt able to return into the lobby",
+        a Ones game that closed by itself after the result): a game that crashed keeps the lobby too, so its player
+        can start the game again and rejoin while the others play on."""
         with self.mlock:
             code, token = self.code, self.token
             if not code or self.played_in != (code, token):
                 return
-            self.closed = CLOSED_AFTER_GAME
+            if not crashed:
+                self.closed = CLOSED_AFTER_GAME
+        if crashed:
+            self._phase('ended', CRASHED_AFTER_GAME)
+            return
         try:
             self.client().leave(code, token)
         except LC.LobbyError:
@@ -1946,33 +1984,36 @@ class MultiplayerCtl(Part):
 
     def after_game(self, emu, source='lobby', exit_code=None):
         """Every game's end (1.01, plan C1-C2): from the lobby's watch (source 'lobby') and from Setup's Play watch
-        ('play', with shadPS4's exit code). The log is read and kept here (gamelogs), before the next start empties it,
+        ('play'), each with shadPS4's exit code when the app started it (1.02 C6: the lobby keeps launch.start's
+        process; None when it is unknown or a launcher ended first, and then the log's end decides). The log is read and kept here (gamelogs), before the next start empties it,
         and a crash is told on the Help bar. With reports on (reports_on): a crash report, else after a lobby game an
         early-end report, and the Linux / macOS first-run report; the sending runs in the background. One game's end
-        seen by both watchers is handled once. Never raises."""
+        seen by both watchers is handled once. Never raises. Returns whether the game crashed (1.02 B2), None when
+        this end was not looked at (handled already, or the app stopped it)."""
         if not emu:
-            return
+            return None
         if source == 'play' and 0 <= self.now() - self.app_stopped < APP_STOP_WINDOW:
-            return      # the app stopped that game for a lobby (kept then as 'restart'); the log now is the next game's
+            return None     # the app stopped that game for a lobby (kept then as 'restart'); the log now is the next game's
         try:
             text = self._game_log(emu)
             entry, new = gamelogs.keep(launch.log_path(emu), text, CR.own_secrets(emu), source, exit_code)
         except Exception as err:    # noqa: BLE001 (a kept log must never break the end of a game)
             jobs.log_block(err, 'Keeping the game log')
-            return
+            return None
         if not new:
-            return
+            return None
         on = self.reports_on()
-        crashed = CR.crashed(text)
+        crashed = CR.crashed(text, exit_code)
         if crashed:
             self._say_crash(entry, 'sending' if on else 'off')
         self._logs_changed()
         if not on:
-            return
+            return crashed
         game_dir, ext = self.ctl.game_dir, self.ext()[0]
         output = output_files()     # now: the reports run in the background, and the next start empties the file
         self._run_report(lambda: (self.first_run(emu, game_dir, text, output),
                                   self._auto_job(emu, game_dir, text, ext, source, exit_code, entry, output)))
+        return crashed
 
     def _say_crash(self, entry, state, rid='', err=''):
         """The Help bar after a crash: what it was in words, and what became of its report."""
@@ -2012,7 +2053,7 @@ class MultiplayerCtl(Part):
         for (lobby games only)."""
         reason = rid = None
         try:
-            if CR.crashed(text):
+            if CR.crashed(text, exit_code):
                 reason = 'crash'    # set before the match lookup: a raise there still tells the Help bar (review)
                 match = self._known_match() if source == 'lobby' else None
             elif source != 'lobby':

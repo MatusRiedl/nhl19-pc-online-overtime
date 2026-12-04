@@ -892,66 +892,12 @@ class JerseysCtl(Part):
                     self.held.pop(team, None)
                     c.say(NOTHING, 'info')
                     return {'ok': False}
-                s = c.session
-                d = self.draft(team)
-                label = self.describe(team)
-                code = self.code(team)
-                places = self.places(team)
-                moved, maps = self.mapping(team), self.piece_maps(team)
-                limited = {a: self.only_text(team, a, lower=False) for a in moved}
-                src = {table: gid for table, gid in self.places(d['copy'])} if d['copy'] is not None else {}
-                fit = d['sticks'] and bool(self.sticks_of(team))
-                tm, now, crows = self.team_moved(team), self.team_now(team), self.colour_rows(team)
-                first = team not in self.before or not self.mine(team)
-                before = self.snapshot(team) if first else None
-
-                def write(db, setter):
-                    details, fitted = [], []
-                    for table, gid in places:
-                        if table in src:
-                            n = EQ.copy_gear(db, src[table], gid, table)
-                            details.append((f'{code} gear', 'own', f"{poss(self.name(d['copy']))} ({n} rows)"))
-                    for table, gid in places:
-                        for cat, m in maps.items():     # piece by piece: a row may leave pieces out (gear_pieces)
-                            if m:
-                                EQ.recolour(db, gid, m, table, categories=(cat,), setter=setter)
-                    for a, b in moved.items():
-                        details.append((f'{code} gear colour', hx(a), hx(b) + limited[a]))
-                    put = setter or (lambda tb, r, f, v: db[tb].set(r, f, v))
-                    for k, new in sorted(tm.items()):
-                        for table, row in crows:
-                            fields = db[table].row(row)
-                            for p in COLOUR_PREFIXES:
-                                f = f'{p}{SLOT_FIELDS[k]}color'
-                                if f in fields and fields[f] != new:
-                                    put(table, row, f, new)
-                        details.append((f'{code} team colour ({SLOTS[k].lower()})', hx(now[k]), hx(new)))
-                    if fit:
-                        fitted = EQ.team_sticks(db, [team], setter=setter)
-                        for _t, gid, old, new in fitted:
-                            details.append((f'{code} stick ({self.player(gid)})', EQ.NAMES['stick'].get(old, old),
-                                            EQ.NAMES['stick'].get(new, new)))
-                    return details, fitted
-
-                if src:     # a copy changes the number of records: the whole database is kept for Undo
-                    ch, fitted = s.bulk(label, lambda db: write(db, None))
-                else:
-                    ch, (details, fitted) = s.edit(label, lambda setter: write(s.db, setter))
-                    ch.details = details
-                ch.tab, ch.team = TAB, team
-                self.held.pop(team, None)
-                self.errors.pop(team, None)
-                self._last = None
-                if not ch.snaps and ch.kept is None:
-                    self.notes.pop(team, None)
+                ch, label, code, name = self.write_team(team)
+                if ch is None:
                     c.say('Nothing changed: the gear looks like this already.', 'info')
                     c.changed('jerseys', 'rail')
                     return {'ok': False}
-                if first:
-                    self.before[team] = before
-                self.values.append((ch, {gid: (old, new) for _t, gid, old, new in fitted}))
                 self.notes[team] = APPLIED
-                name = self.name(team)
                 c.issues = None
         except (EditError, ValueError, KeyError, IndexError) as err:
             text = str(err).strip("'")
@@ -962,6 +908,86 @@ class JerseysCtl(Part):
         c.say(f'{name}: gear applied. Save the roster to keep it.', 'good')
         c.changed('jerseys', 'rail', 'save', 'equipment')
         return {'ok': True}
+
+    def write_team(self, team):
+        """The draft of `team` written into the roster as one change: the copy, the colours (and the gear that follows
+        them), then the sticks. Team-based: the Jerseys tab and the spreadsheet's Teams sheet both use it. Under the
+        lock. Returns (Change, label, code, name), or (None, label, code, name) when nothing changes. Raises
+        EditError, ValueError, KeyError or IndexError."""
+        c = self.ctl
+        s = c.session
+        d = self.draft(team)
+        label = self.describe(team)
+        code = self.code(team)
+        places = self.places(team)
+        moved, maps = self.mapping(team), self.piece_maps(team)
+        limited = {a: self.only_text(team, a, lower=False) for a in moved}
+        src = {table: gid for table, gid in self.places(d['copy'])} if d['copy'] is not None else {}
+        fit = d['sticks'] and bool(self.sticks_of(team))
+        tm, now, crows = self.team_moved(team), self.team_now(team), self.colour_rows(team)
+        first = team not in self.before or not self.mine(team)
+        before = self.snapshot(team) if first else None
+
+        def write(db, setter):
+            details, fitted = [], []
+            for table, gid in places:
+                if table in src:
+                    n = EQ.copy_gear(db, src[table], gid, table)
+                    details.append((f'{code} gear', 'own', f"{poss(self.name(d['copy']))} ({n} rows)"))
+            for table, gid in places:
+                for cat, m in maps.items():     # piece by piece: a row may leave pieces out (gear_pieces)
+                    if m:
+                        EQ.recolour(db, gid, m, table, categories=(cat,), setter=setter)
+            for a, b in moved.items():
+                details.append((f'{code} gear colour', hx(a), hx(b) + limited[a]))
+            put = setter or (lambda tb, r, f, v: db[tb].set(r, f, v))
+            for k, new in sorted(tm.items()):
+                for table, row in crows:
+                    fields = db[table].row(row)
+                    for p in COLOUR_PREFIXES:
+                        f = f'{p}{SLOT_FIELDS[k]}color'
+                        if f in fields and fields[f] != new:
+                            put(table, row, f, new)
+                details.append((f'{code} team colour ({SLOTS[k].lower()})', hx(now[k]), hx(new)))
+            if fit:
+                fitted = EQ.team_sticks(db, [team], setter=setter)
+                for _t, gid, old, new in fitted:
+                    details.append((f'{code} stick ({self.player(gid)})', EQ.NAMES['stick'].get(old, old),
+                                    EQ.NAMES['stick'].get(new, new)))
+            return details, fitted
+
+        if src:     # a copy changes the number of records: the whole database is kept for Undo
+            ch, fitted = s.bulk(label, lambda db: write(db, None))
+        else:
+            ch, (details, fitted) = s.edit(label, lambda setter: write(s.db, setter))
+            ch.details = details
+        ch.tab, ch.team = TAB, team
+        self.held.pop(team, None)
+        self.errors.pop(team, None)
+        self._last = None
+        if not ch.snaps and ch.kept is None:
+            self.notes.pop(team, None)
+            return None, label, code, self.name(team)
+        if first:
+            self.before[team] = before
+        self.values.append((ch, {gid: (old, new) for _t, gid, old, new in fitted}))
+        return ch, label, code, self.name(team)
+
+
+    def write_colours(self, team, moved):
+        """The team colours `moved` ({slot: 0xRRGGBB}) of a rail team written as one change, with the gear that follows
+        them (write_team). Team-based: the spreadsheet's Teams sheet uses it. Under the lock. Returns the Change, or None
+        when the colours already are these."""
+        prior = self.held.get(team)
+        self.held[team] = {'copy': None, 'map': {}, 'sticks': False, 'team': dict(moved), 'only': {}}
+        try:
+            ch, _label, _code, _name = self.write_team(team)
+        finally:
+            if prior is None:
+                self.held.pop(team, None)
+            else:
+                self.held[team] = prior
+        return ch
 
     def take_back(self):
         """jerseys_undo: "Take back my gear": drops the draft; while the team's applied gear is not saved yet, takes
