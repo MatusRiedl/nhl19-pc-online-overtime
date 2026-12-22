@@ -1086,8 +1086,8 @@ class SetupController(Part):
         current = self.known_emulator()
         own = current if current and boost.build_of(current) is None else (self.boost.get('emulator') or '')
         if own and os.path.isfile(own) and boost.own_portable(own) and not boost.crashing_exe(own):    # 1.04 G5
-            return own, None, (f'NHL 19 starts on your own Renderer ({own}) because it has its own Renderer data '
-                               f'folder. The Build choice ({self._build_label()}) is not used.')
+            return own, None, ('Your shadPS4 keeps its saves in its own user folder, so NHL 19 starts on it, not on the '
+                               f'{self._build_label()} build.')
         build = self.build
         exe = boost.here(build)
         pub = self._published(build)
@@ -1652,11 +1652,10 @@ class SetupController(Part):
         if exe and build and not overlay.emulator_running():
             self._use_build(build, exe)
             text = f'NHL 19 plays on the {self._build_label()} build of shadPS4.'
-        elif why:                       # the player's own portable shadPS4 plays whatever is chosen (_play_exe)
-            text = why
         else:
             text = f'{self._build_label()} chosen: Play NHL 19 gets it first.'
-        c.say(text, 'caution' if why else 'good')
+        if not why:                     # the player's own Renderer plays: the note beside the dropdown says so
+            c.say(text, 'good')
         c.changed('setup', 'app', 'patch')
         return {'ok': True}
 
@@ -1677,9 +1676,6 @@ class SetupController(Part):
         def said(out):
             build, got = out
             self._boost_applied(build, got)
-            _exe, _k, why = self._play_exe()
-            if why:                     # the player's own portable shadPS4 still plays (_play_exe)
-                return f'The {self._build_label(build)} build of shadPS4 is up to date. {why}', 'caution'
             return f'The {self._build_label(build)} build of shadPS4 is up to date.', 'good'
         self._job(f'Getting the {self._build_label()} build of shadPS4...', self._install_build, said,
                   expected=(boost.BoostError,), after=self._boost_done)
@@ -1771,8 +1767,8 @@ class SetupController(Part):
         own, _build, why = self._play_exe() if self.found is not None else ('', None, '')
         if part is not None:
             text, tone = f'Downloading the {self.boost_getting or label} build... {round(part * 100)} %', 'info'
-        elif why:
-            text, tone = why, 'caution'
+        elif why:                       # the note beside the dropdown says it (_build_notes)
+            text, tone = '', 'good'
         elif cur['newer'] and cur['updatable']:
             text, tone = f'{label}: a newer build is out. Press Get newest to take it.', 'info'
         elif cur['newer']:
@@ -1795,12 +1791,26 @@ class SetupController(Part):
         news, upstream = self._emulator_news() if self.build == boost.KRAVICKAS else ('', '')
         return {'build': self.build, 'builds': builds, 'playing': boost.build_of(emulator) or '',
                 'text': text, 'tone': tone, 'progress': part, 'can': not c.busy,
+                'notes': self._build_notes(emulator, own if why else ''),
                 'updatable': cur['updatable'],
                 'can_update': cur['updatable'] and cur['published'] and not c.busy and part is None,
                 'resolution': self.resolution, 'framerate': self._frame_rate(emulator), 'everywhere': self.replays60,
                 'compute_off': self.compute_off,
                 'news': '' if part is not None else news, 'upstream': upstream,
                 'picture': self._picture(emulator) if boost.BUILDS[self.build].get('picture') else None}
+
+    def _build_notes(self, emulator, own):
+        """The notes beside the build dropdown, each only while it is true (the card is made again on every change):
+        `own` (the player's own Renderer) plays instead of the choice; Kravickas's build is chosen and Submit draw
+        interval is not auto (Kravickas 2026-12-22)."""
+        notes = []
+        if own:
+            notes.append({'text': 'Not used: NHL 19 starts on your own Renderer (Folders).', 'title': own})
+        user = gamesetup.emu_user_dir(emulator) if emulator else ''
+        if self.build == boost.KRAVICKAS and user and not emusettings.submit_auto(user):
+            notes.append({'text': 'Set Submit draw interval to', 'copy': str(emusettings.SUBMIT_AUTO),
+                          'title': 'Game settings, Experimental: this value is auto on the Kravickas build'})
+        return notes
 
     def _dlss_screen(self):
         """The screen's height when NHL 19 plays with DLSS (a Picture build, the DLSS upscaler, an RTX card), else None."""
@@ -2434,6 +2444,7 @@ class SetupController(Part):
                 self._remember()
         self.ctl.host.log(f"Game settings saved: {', '.join(done)}")
         self.ctl.say('Game settings saved. NHL 19 uses them from its next start.', 'good')
+        self.ctl.changed('setup')       # the card's notes and choices follow the saved values
         return {'ok': True, **emusettings.view(user, self.resolution)}
 
     def emu_input(self, kind):

@@ -7,6 +7,7 @@ import { useSlice } from '../store.js';
 import { call } from '../bridge.js';
 import { Card, Button, PathText, Checkbox, Info, Modal, Segmented, Select, Switch, Tag } from '../ui.js';
 import { GameSettings, Controllers, Keyboard, GEAR_ICON, PAD_ICON, KEYS_ICON } from './emusettings.js';
+import { copyText } from '../logs.js';
 
 export const tip = 'Find NHL 19 and pick the roster you work on. Everything else follows them.';
 
@@ -171,8 +172,7 @@ const BOOST_INFO = [
     'Overtime Native v1 (retired in 1.00.0, its code stays here): github.com/MatusRiedl/shadPS4, branch overtime-nightly.',
     'Kravickas: Source code, beside the build choice on the card while his build is chosen.'] },
   { head: 'Your own shadPS4', items: ['It stays where it is, untouched.',
-    'Set your own Renderer and Renderer data under Folders and NHL 19 always starts on that Renderer: the Build choice is not used. The same goes for a Renderer with a "user" folder next to it.',
-    'A Renderer without its own data folder is not used: the build chosen here plays.'] },
+    'A portable shadPS4 with its own "user" folder keeps playing itself: the builds would not find its saves.'] },
   { head: 'Resolution', items: ["1080p is the game's own. 1440p, 2160p (4K), 2880p (5K) and 4320p (8K) render at 2560x1440, 3840x2160, 5120x2880 and 7680x4320 (Kravickas's patches): sharper, each needs a stronger GPU. 4320p (8K) is the newest and may not run on every PC.", "720p renders at 1280x720 (Kravickas's patch): softer, for a weaker GPU.", 'They also set Additional DMem: 3500 MB for 1440p and 2160p, 6000 MB for 2880p, 12000 MB for 4320p; 720p and 1080p put your own value back.', 'Works with every build. Takes effect at the next start of NHL 19.'] },
   { head: 'Compute off', items: ["On: Kravickas's patch turns the game's compute-shader mesh features off (cloth physics, compute blend shapes, the dynamic mesh output) for a slight speed gain.",
     "Off (the default): the game's own.", 'Offline only: app lobby matches play with the game\'s own compute features. Turn it off before you search online from the game\'s own menus.', 'NHL 19 uses it from its next start.'] },
@@ -260,6 +260,18 @@ function PictureRows({ p, off }) {
     ${(p.notes || []).length > 0 && html`<div class="su-news">${p.notes.join(' ')}</div>`}`;
 }
 
+// a value in a note, to paste elsewhere: a click copies it (the window has no text selection or right-click menu)
+function CopyValue({ text }) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    if (!said) return undefined;
+    const t = setTimeout(() => setSaid(''), 2000);
+    return () => clearTimeout(t);
+  }, [said]);
+  return html`<button type="button" class="su-copy" title="Click to copy"
+    onClick=${() => copyText(text).then((ok) => setSaid(ok ? 'Copied' : 'Not copied'))}>${text}</button>${said && html` <span role="status">${said}</span>`}`;
+}
+
 function BoostCard({ s }) {
   const b = s.boost;
   const [view, setView] = useState(null);     // 'game' | 'pad' | 'keys': the open settings view
@@ -279,6 +291,8 @@ function BoostCard({ s }) {
         <span class="su-st">Build</span>
         <${Select} className="su-buildpick" options=${builds} value=${b.build} disabled=${!b.can} title=${BUILD_TITLES[b.build] || ''}
           onChange=${(v) => call('setup_build', v)}/>
+        ${(b.notes || []).length > 0 && html`<span class="su-bnotes">${b.notes.map((n) => html`<span key=${n.text}
+          title=${n.title}>${n.text}${n.copy && html` <${CopyValue} text=${n.copy}/>`}</span>`)}</span>`}
         ${b.build === 'kravickas' && html`<span class="su-bacts"><span class="su-bal">Kravickas build:</span>
         <${Button} small kind="link" disabled=${!b.can_update}
           title=${b.updatable ? "Download Kravickas's newest build from his GitHub now" : 'For the Kravickas build. The Overtime Native builds come with Overtime releases: Play NHL 19 gets a new one by itself'}

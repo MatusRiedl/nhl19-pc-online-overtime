@@ -6,12 +6,10 @@ What changed in each version, for players.
 
 ### Changed
 
-- **Your own Renderer and the Build choice.** With your own Renderer and Renderer data set under Folders (or a
-  Renderer with a `user` folder next to it), NHL 19 starts on that Renderer and the Build choice on the Boost
-  performance card is not used. This is not new, but the card, choosing a build and Get newest now say so, with the
-  path of the Renderer that starts.
-- **Submit draw interval up to 4294967295** (Game settings > Experimental). On Kravickas's build 4294967295 is auto
-  (-1 in shadPS4's own settings). On the Overtime Native builds it is the same as 0.
+- **Notes beside the Build dropdown** (Setup, Boost performance), each shown only while it applies: your own Renderer
+  from Folders plays instead of the build chosen, or the Kravickas build is chosen and Submit draw interval is not
+  4294967295 (auto on that build).
+- **Submit draw interval takes values up to 4294967295** (Game settings, Experimental).
 
 ## 1.06.0 (2026-12-20)
 

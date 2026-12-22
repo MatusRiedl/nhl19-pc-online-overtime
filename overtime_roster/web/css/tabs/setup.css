@@ -257,6 +257,9 @@
 .tab-setup .su-boost .card-body > .su-build:first-child { margin-top: 0; }
 .tab-setup .su-bacts { display: inline-flex; align-items: center; gap: 6px; margin-left: 14px; padding-left: 14px; border-left: 1px solid var(--line-hi); }
 .tab-setup .su-bal { font-size: 12.5px; color: var(--text-3); }
+.tab-setup .su-bnotes { display: inline-flex; flex-direction: column; font-size: 12.5px; color: var(--caution); }
+.tab-setup .su-copy { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; user-select: all; }
+.tab-setup .su-copy:hover { color: var(--text); }
 /* This program: one row */
 .tab-setup .su-newest { font-size: 13.5px; font-weight: 600; color: var(--text-2); margin-right: 10px; }
 .tab-setup .su-ai-row { margin-top: 8px; }

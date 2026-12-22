@@ -57,6 +57,9 @@ DEVICE_HELP = {
     'mic': 'The microphone the game hears. None turns it off.',
 }
 
+SUBMIT_AUTO = 4294967295        # Submit draw interval: auto on Kravickas's build
+SUBMIT_ID = 'GPU.submit_draw_interval'
+
 FIELDS = [
     # --- General ---
     _f('General', 'System', 'General', 'console_language', 'Console language', 'select', 1,
@@ -211,13 +214,11 @@ FIELDS = [
     _f('Experimental', 'GPU', 'GPU', 'readback_linear_images_enabled', 'Readback linear images', 'check', False,
        'Copies linear images back too.', lock=LOCK_GPU),
     _f('Experimental', 'GPU', 'GPU', 'submit_draw_interval', 'Submit draw interval', 'number', 0,
-       'Sends the GPU the draws recorded so far after this many draws. 0 waits for the end of the work as usual. '
-       "Kravickas's build: 4294967295 is auto (-1 in shadPS4's own settings). On the Overtime Native builds "
-       '4294967295 is the same as 0.',
+       'Sends the GPU the draws recorded so far after this many draws. 0 waits for the end of the work as usual.',
        # 4294967295: Kravickas's NHL19-Build 4f851da reads the key as a u32 and takes ~0U as auto
        # (vk_rasterizer.h SubmitIntervalAuto); overtime-native-v3-speed a2ed480 has no auto, it submits after that
        # many draws, so never early
-       min=0, max=4294967295),
+       min=0, max=SUBMIT_AUTO),
     _f('Experimental', 'GPU', 'GPU', 'direct_memory_access_enabled', 'Direct memory access', 'check', False,
        'Lets the GPU read game memory directly. Faster on some games, glitches on others.'),
     _f('Experimental', 'GPU', 'Vulkan', 'pipeline_cache_enabled', 'Shader cache', 'check', False,
@@ -346,6 +347,12 @@ def value(user_dir, fid):
         if got is not None:
             return got
     return f['default']
+
+
+def submit_auto(user_dir):
+    """True when Submit draw interval is auto. A -1 written by hand counts: shadPS4 reads the key as a u32."""
+    v = value(user_dir, SUBMIT_ID)
+    return isinstance(v, int) and not isinstance(v, bool) and v in (SUBMIT_AUTO, -1)
 
 
 def frame_rate(user_dir):
