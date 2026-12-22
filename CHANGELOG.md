@@ -2,6 +2,17 @@
 
 What changed in each version, for players.
 
+## Unreleased
+
+### Changed
+
+- **Your own Renderer and the Build choice.** With your own Renderer and Renderer data set under Folders (or a
+  Renderer with a `user` folder next to it), NHL 19 starts on that Renderer and the Build choice on the Boost
+  performance card is not used. This is not new, but the card, choosing a build and Get newest now say so, with the
+  path of the Renderer that starts.
+- **Submit draw interval up to 4294967295** (Game settings > Experimental). On Kravickas's build 4294967295 is auto
+  (-1 in shadPS4's own settings). On the Overtime Native builds it is the same as 0.
+
 ## 1.06.0 (2026-12-20)
 
 Leagues. Windows only, as 1.05.0: the Linux AppImage and the Mac dmg stay 1.00.0. The emulator is a new build

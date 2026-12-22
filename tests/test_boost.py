@@ -372,8 +372,8 @@ def test_a_portable_shadps4_keeps_playing_itself(sc, world, started):  # noqa: F
     (world['emu'].parent / 'user').mkdir()
     sc.setup_set_emulator(str(world['emu']))
     sc.setup_play()
-    assert started == [str(world['emu'])] and 'own user folder' in sc.ctl.said[-1][0]
-    assert 'own user folder' in card_of(sc)['text'] and sc.calls['installed'] == []
+    assert started == [str(world['emu'])] and 'your own Renderer' in sc.ctl.said[-1][0]
+    assert 'your own Renderer' in card_of(sc)['text'] and sc.calls['installed'] == []
 
 
 def test_the_play_button_is_grey_until_a_game_is_found(sc, world):  # noqa: F811
@@ -638,5 +638,42 @@ def test_a_portable_crashing_build_does_not_hold_play_or_the_switch(sc, monkeypa
     if crashing:
         assert build == sc.build and why == '' and boost.refused(str(own)) is None
     else:
-        assert (exe, build) == (str(own), None) and 'own user folder' in why
+        assert (exe, build) == (str(own), None) and 'is not used' in why
         assert 'own user folder' in boost.refused(str(own))
+
+
+def test_a_portable_own_shadps4_plays_whatever_build_is_chosen(sc, monkeypatch, tmp_path):  # noqa: F811
+    own = tmp_path / 'own' / 'shadPS4.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'x')
+    monkeypatch.setattr(boost, 'own_portable', lambda exe: boost.same(exe, str(own)))
+    monkeypatch.setattr(boost, 'crashing_exe', lambda exe: '')
+    sc.emulator = str(own)
+    said = []
+    monkeypatch.setattr(sc.ctl, 'say', lambda text, tone='', *a, **k: said.append((text, tone)))
+    for name in boost.BUILDS:
+        sc.setup_build(name)
+        exe, build, why = sc._play_exe()
+        assert (exe, build) == (str(own), None) and str(own) in why and 'is not used' in why
+        assert said[-1] == (why, 'caution')
+
+
+@pytest.mark.parametrize('user_beside, data_set, own_plays', [(False, False, False), (False, True, True),
+                                                              (True, False, True), (True, True, True)])
+def test_folders_renderer_wins_over_the_build_only_with_its_own_data(sc, monkeypatch, tmp_path, user_beside,  # noqa: F811
+                                                                     data_set, own_plays):
+    own = tmp_path / 'own' / 'shadPS4.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'x')
+    if user_beside:
+        (own.parent / 'user').mkdir()
+    data = tmp_path / 'elsewhere' / 'user'
+    data.mkdir(parents=True)
+    monkeypatch.setattr(boost, 'crashing_exe', lambda exe: '')
+    monkeypatch.setitem(gamesetup._CUSTOM, 'data', str(data) if data_set else '')
+    sc.emulator = str(own)
+    exe, build, why = sc._play_exe()
+    if own_plays:
+        assert (exe, build) == (str(own), None) and 'is not used' in why
+    else:
+        assert build == sc.build and exe != str(own) and why == ''

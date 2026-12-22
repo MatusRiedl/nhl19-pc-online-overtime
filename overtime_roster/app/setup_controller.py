@@ -1086,8 +1086,8 @@ class SetupController(Part):
         current = self.known_emulator()
         own = current if current and boost.build_of(current) is None else (self.boost.get('emulator') or '')
         if own and os.path.isfile(own) and boost.own_portable(own) and not boost.crashing_exe(own):    # 1.04 G5
-            return own, None, ('Your shadPS4 keeps its saves in its own user folder, so NHL 19 starts on it, not on the '
-                               f'{self._build_label()} build.')
+            return own, None, (f'NHL 19 starts on your own Renderer ({own}) because it has its own Renderer data '
+                               f'folder. The Build choice ({self._build_label()}) is not used.')
         build = self.build
         exe = boost.here(build)
         pub = self._published(build)
@@ -1648,13 +1648,15 @@ class SetupController(Part):
         with c.lock:
             self.build = name
             self._remember()
-        exe, build, _why = self._play_exe()
+        exe, build, why = self._play_exe()
         if exe and build and not overlay.emulator_running():
             self._use_build(build, exe)
             text = f'NHL 19 plays on the {self._build_label()} build of shadPS4.'
+        elif why:                       # the player's own portable shadPS4 plays whatever is chosen (_play_exe)
+            text = why
         else:
             text = f'{self._build_label()} chosen: Play NHL 19 gets it first.'
-        c.say(text, 'good')
+        c.say(text, 'caution' if why else 'good')
         c.changed('setup', 'app', 'patch')
         return {'ok': True}
 
@@ -1675,6 +1677,9 @@ class SetupController(Part):
         def said(out):
             build, got = out
             self._boost_applied(build, got)
+            _exe, _k, why = self._play_exe()
+            if why:                     # the player's own portable shadPS4 still plays (_play_exe)
+                return f'The {self._build_label(build)} build of shadPS4 is up to date. {why}', 'caution'
             return f'The {self._build_label(build)} build of shadPS4 is up to date.', 'good'
         self._job(f'Getting the {self._build_label()} build of shadPS4...', self._install_build, said,
                   expected=(boost.BoostError,), after=self._boost_done)

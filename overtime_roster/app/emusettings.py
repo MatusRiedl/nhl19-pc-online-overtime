@@ -211,8 +211,13 @@ FIELDS = [
     _f('Experimental', 'GPU', 'GPU', 'readback_linear_images_enabled', 'Readback linear images', 'check', False,
        'Copies linear images back too.', lock=LOCK_GPU),
     _f('Experimental', 'GPU', 'GPU', 'submit_draw_interval', 'Submit draw interval', 'number', 0,
-       'Sends the GPU the draws recorded so far after this many draws. 0 waits for the end of the work as usual.',
-       min=0, max=100000),
+       'Sends the GPU the draws recorded so far after this many draws. 0 waits for the end of the work as usual. '
+       "Kravickas's build: 4294967295 is auto (-1 in shadPS4's own settings). On the Overtime Native builds "
+       '4294967295 is the same as 0.',
+       # 4294967295: Kravickas's NHL19-Build 4f851da reads the key as a u32 and takes ~0U as auto
+       # (vk_rasterizer.h SubmitIntervalAuto); overtime-native-v3-speed a2ed480 has no auto, it submits after that
+       # many draws, so never early
+       min=0, max=4294967295),
     _f('Experimental', 'GPU', 'GPU', 'direct_memory_access_enabled', 'Direct memory access', 'check', False,
        'Lets the GPU read game memory directly. Faster on some games, glitches on others.'),
     _f('Experimental', 'GPU', 'Vulkan', 'pipeline_cache_enabled', 'Shader cache', 'check', False,
@@ -419,6 +424,11 @@ def blocked():
 
 
 # ---- save ----------------------------------------------------------------------------------------------------------
+def _shown(n):
+    """A limit as a message names it: whole numbers in full (4294967295, not :g's 4.29497e+09)."""
+    return str(int(n)) if n == int(n) else f'{n:g}'
+
+
 def coerce(f, v, resolution=1080):
     """The value to store for field `f`, or SettingsError."""
     label = f['label']
@@ -445,7 +455,7 @@ def coerce(f, v, resolution=1080):
             low = gamesetup.DMEM_FOR[resolution]
         if not low <= v <= f.get('max', low):
             shown = f.get('scale') or 1
-            raise SettingsError(f'{label}: from {low / shown:g} to {f["max"] / shown:g}')
+            raise SettingsError(f'{label}: from {_shown(low / shown)} to {_shown(f["max"] / shown)}')
         return v
     if kind in ('text', 'device'):
         if not isinstance(v, str) or len(v) > MAX_TEXT or any(ord(c) < 32 for c in v):
