@@ -4,12 +4,27 @@ What changed in each version, for players.
 
 ## Unreleased
 
+### New
+
+- **Notes beside the Build dropdown** (Setup, Boost performance), each shown only while it applies:
+  - The Kravickas build is chosen and Submit draw interval is not 4294967295, which is auto on that build. Click the
+    number to copy it, then paste it in Game settings, Experimental.
+  - Your own Renderer from Folders plays instead of the build chosen: it has its own data folder (Renderer data set
+    under Folders, or a `user` folder next to it). Point at the note to see which Renderer starts. This replaces the
+    longer line at the top of the card.
+
 ### Changed
 
-- **Notes beside the Build dropdown** (Setup, Boost performance), each shown only while it applies: your own Renderer
-  from Folders plays instead of the build chosen, or the Kravickas build is chosen and Submit draw interval is not
-  4294967295 (auto on that build).
-- **Submit draw interval takes values up to 4294967295** (Game settings, Experimental).
+- **Submit draw interval takes values up to 4294967295** (Game settings, Experimental). The limit was 100000.
+
+### Fixed
+
+- **Choosing a build while your own Renderer plays** no longer says that Play NHL 19 gets that build first.
+- **The Boost performance card follows Game settings at once.** After a save it could show the old values, such as the
+  frame rate, until something else refreshed it.
+- **Get newest while your own Renderer plays** no longer points Game settings at the downloaded build's settings
+  until the next Play: they stay your own Renderer's.
+- **Large limits in Game settings messages** are written in full (9999999, not 1e+07).
 
 ## 1.06.0 (2026-12-20)
 

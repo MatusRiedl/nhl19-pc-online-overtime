@@ -687,3 +687,15 @@ def test_the_own_renderer_note_is_there_only_while_it_plays(sc, monkeypatch, tmp
     sc.build = boost.DEFAULT
     notes = card_of(sc)['notes']
     assert [n['title'] for n in notes] == ([str(own)] if own_plays else [])
+
+
+def test_get_newest_keeps_the_own_renderer_that_plays_in_use(sc, world):  # noqa: F811
+    # else Game settings and the notes would read the app build's data folder while Play starts the player's own
+    (world['emu'].parent / 'user').mkdir()
+    sc.setup_set_emulator(str(world['emu']))
+    exe = pathlib.Path(boost.exe_path(boost.DEFAULT))
+    exe.write_bytes(b'x')
+    sc._boost_applied(boost.DEFAULT, (str(exe), 'ab' * 32))
+    assert sc.boost['sha'][boost.DEFAULT] == 'ab' * 32
+    assert sc._play_exe()[0] == str(world['emu']) == sc.known_emulator()
+    assert sc._emu_user() == str(world['emu'].parent / 'user')

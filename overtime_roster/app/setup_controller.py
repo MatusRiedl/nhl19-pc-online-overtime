@@ -1699,7 +1699,11 @@ class SetupController(Part):
         exe, sha = got
         with self.ctl.lock:
             self.boost['sha'][build] = sha
-        self._use_build(build, exe)
+        own, _build, why = self._play_exe()
+        if why:         # the player's own Renderer still plays (Get newest): the settings stay on its data folder
+            self._use_own(own)
+        else:
+            self._use_build(build, exe)
 
     def online_boost(self, note=None):
         """Before every online Ready in a lobby (multiplayer_ctl): NHL 19 on what Play would start (_play_exe): the
