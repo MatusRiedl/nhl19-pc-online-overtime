@@ -37,7 +37,8 @@ Setup tab and says what is missing.
   time, the app offers to put itself in your app menu. The AppImage updates itself.
 - **Steam Deck**: the same AppImage, in Desktop Mode (SteamOS 3.6 or newer). To play in Gaming Mode, open Steam in
   Desktop Mode, choose Games > Add a Non-Steam Game to My Library and tick the app; it is then in your Library
-  under Non-Steam. No Deck has run it for us yet: tell us how it goes on the Discord.
+  under Non-Steam. It is not reliable there yet: a player
+  reported a black screen instead of the game. Tell us how it goes on the Discord.
 - **Mac**: download `OvertimeNHL19-macos.dmg`, open it and drag the app to Applications. It needs macOS 26 or
   newer. The app is not signed, so macOS blocks the first start: open System Settings > Privacy & Security and
   press **Open Anyway** (macOS can ask again after an update). On a Mac with an Apple chip the app offers to

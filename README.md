@@ -40,7 +40,7 @@ A game folder or the PKG files are both fine: the app installs a PKG for you.
 |---|---|
 | 🌐 **Online again** | **World of CHEL** (drop-in 6s, 3s, clubs, Ones), **Versus**, **Shootout** and **Threes**, from the game's own menus, with matchmaking. Our server is in Europe, with a relay in North America. |
 | 🎮 **Lobbies and ranks** | Host or join a lobby, both press Ready, the game starts by itself. Ranks, leaderboards, match history and chat. |
-| 🏆 **Leagues** *(alpha)* | A season with your friends: schedule, standings, leaders, box scores, the league's own roster and an admin page. Up to 32 clubs. Windows only. |
+| 🏆 **Leagues** *(alpha)* | A season with your friends: schedule, standings, leaders, box scores, the league's own roster and an admin page. Up to 32 clubs. |
 | 📺 **Live games and replays** | Watch online games on a moving rink, then replay them with every goal on the timeline and a heat map. |
 | 🏟 **32 teams, 2026-27** | Seattle and Utah are in. Current rosters and the real calendars, for the NHL, the AHL and European leagues. |
 | 👕 **Today's look** | NHL 27 kits and equipment, current logos and player photos. Switch off what you do not want. |
@@ -48,6 +48,8 @@ A game folder or the PKG files are both fine: the app installs a PKG for you.
 | ⚡ **Unlocked frame rate** | Smooth play from 720p up to 4320p, borderless fullscreen. On Windows also FSR and DLSS upscaling. |
 | 🎛 **Any controller** | Map your pad, or play on keyboard and mouse. |
 | 🔒 **Safe** | Your game files are only read, saves are backed up first, and **Unpatch** puts everything back. |
+
+This is 1.06.1 on Windows. Linux, Steam Deck and Mac are still on 1.00.0: no leagues, live games, replays, Excel or DLSS there yet.
 
 ## 📸 The app
 
@@ -82,7 +84,7 @@ Step by step: **[QUICKSTART.md](QUICKSTART.md)**. Stuck? Ask on **[Discord](http
 |---|---|
 | **Game** | Your own NHL 19 with update **1.60**: **CUSA11126** (North America) or **CUSA11116** (Europe) |
 | **Windows** | 10 or 11. Gets every update first (now 1.06.1) |
-| **Linux, Steam Deck, Mac** | Still on 1.00.0 and less tested, but they play online with everyone. Linux needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, SteamOS 3.6), a Mac needs macOS 26. [How to install](QUICKSTART.md#linux-steam-deck-and-mac) |
+| **Linux, Steam Deck, Mac** | Still on 1.00.0 and much less tested. On Steam Deck a player reported a black screen instead of the game ([issue 5](../../issues/5)). Linux needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, SteamOS 3.6), a Mac needs macOS 26. [How to install](QUICKSTART.md#linux-steam-deck-and-mac) |
 | **CPU** | 64-bit Intel (4th generation, 2013, or newer), AMD Ryzen, or an Apple chip through Rosetta |
 | **Graphics** | A card that runs NHL 19 in shadPS4 |
 | **Memory** | About 10 GB free while playing |
@@ -122,7 +124,7 @@ colours are not kept after a roster update (as when you make them in the tabs).
 </details>
 
 <details>
-<summary><b>What the app sends, and how to turn it off</b></summary>
+<summary><b>What the app sends to our server</b></summary>
 
 **Crash reports.** When NHL 19 crashes, Overtime sends the game's log (scrubbed), the save files the game used (roster,
 career and profile), the app and emulator versions, the CPU and your ShadNet account number to the Overtime server,
