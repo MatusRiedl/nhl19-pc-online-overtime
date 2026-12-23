@@ -1,6 +1,8 @@
 import json
 import os
+import pathlib
 import threading
+import time
 import types
 
 import pytest
@@ -1774,6 +1776,30 @@ def _unpatched_play(sc, monkeypatch, mixed):
     sc.found = {'game': {'ok': True, 'problem': None, 'mixed': mixed}}
     assert patch_ctl.play(sc) is None and started == []         # the Question first, nothing started yet
     return sc.ctl.shell.asked[-1]
+
+
+@pytest.mark.parametrize('patched', [False, True])
+def test_play_asks_after_a_start_that_could_not_read_the_games_files(sc, monkeypatch, patched):
+    """1.05 reports: one player's game closed at every start, patched or not; Play started it again each time."""
+    from test_gamesetup import UNREAD_LOG
+    started = []
+    monkeypatch.setattr(patch_ctl, 'start', lambda setup: started.append(1))
+    monkeypatch.setattr(gamesetup, 'load_manifest', lambda *a, **kw: {} if patched else None)
+    sc.emulator, sc.ctl.game_dir = str(sc.world['emu']), str(sc.world['game'])
+    sc.ctl.shell = FakeShell()
+    log = pathlib.Path(gamesetup.emu_user_dir(sc.emulator)) / gamesetup.LOG_FILE
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(UNREAD_LOG, encoding='utf-8')
+    later = time.time() + 60
+    os.utime(log, (later, later))
+    assert patch_ctl.play(sc) is None and started == []
+    title, _lines, buttons, answers = sc.ctl.shell.asked[-1]
+    assert title == 'NHL 19 could not read its files' and buttons == ['cancel', 'play']
+    game = {'ok': True, 'app_ver': '01.60', 'title_id': 'CUSA11126', 'path': sc.ctl.game_dir}
+    tile = sc._game_tile({'game': game, 'log': gamesetup.shadnet_log(gamesetup.emu_user_dir(sc.emulator))}, lambda *a: a)
+    assert tile[1:3] == ('Cannot be read', 'bad')
+    answers['play']()                                            # Play anyway: the usual way on
+    assert started == ([1] if patched else []) and len(sc.ctl.shell.asked) == (1 if patched else 2)
 
 
 def test_unpatched_play_offers_play_as_it_is(sc, monkeypatch):

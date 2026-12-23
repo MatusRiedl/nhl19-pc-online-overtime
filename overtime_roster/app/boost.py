@@ -74,7 +74,9 @@ def label_of(emu):
     branch = emu.rsplit('.', 1)[0] if isinstance(emu, str) and '.' in emu else ''
     if not _BRANCH.fullmatch(branch):
         return ''
-    return BRANCH_LABELS.get(branch) or f'shadPS4 ({branch[:24]})'
+    # each release's build has its own branch: overtime-native-v3-106, overtime-native-v2-r2
+    ours = next((f'Overtime Native {v}' for v in ('v3', 'v2') if branch.startswith(f'overtime-native-{v}-')), '')
+    return BRANCH_LABELS.get(branch) or ours or f'shadPS4 ({branch[:24]})'
 
 
 OURS = ('Overtime Native v3', 'Overtime Native v2', 'Overtime Native v1', 'Kravickas')
@@ -103,6 +105,12 @@ def crashing_exe(exe):
     build = gamesetup.emulator_build(exe) if exe else None
     emu = f"{build['branch']}.{build['rev'][:7]}" if build else ''
     return emu if crashing(emu) else ''
+
+
+def unusable(exe):
+    """True for a player's own shadPS4 Play never starts, even a portable one: it crashes NHL 19 at start (CRASHING) or
+    is too old for the app's start command (gamesetup.too_old). The chosen build plays."""
+    return bool(exe) and bool(crashing_exe(exe) or gamesetup.too_old(exe))
 
 
 def exe_path(build=KRAVICKAS):
@@ -153,7 +161,7 @@ def refused(current, on=True):
     """Why the build cannot change now, or None. `current`: the shadPS4 the app uses."""
     if overlay.emulator_running():
         return 'Close shadPS4 first.'
-    if on and current and build_of(current) is None and own_portable(current) and not crashing_exe(current):
+    if on and current and build_of(current) is None and own_portable(current) and not unusable(current):
         return ('Your shadPS4 keeps its saves and settings in its own user folder, so the Overtime build would not '
                 'find them.')
     return None

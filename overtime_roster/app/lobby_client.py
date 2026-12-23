@@ -195,6 +195,17 @@ class LobbyClient:
         """One league's public view: {league, standings, games (newest first), leaders, boxes}."""
         return self._call('GET', f'/api/leagues/{_league(lid)}')
 
+    def league_me(self, lid, ext):
+        """What I can do in the league: {club, gm, can, why, strict, roster, games, opponents} (1.06.1; older: 404)."""
+        return self._call('POST', f'/api/leagues/{_league(lid)}/me', {'ext': ext})
+
+    def league_play(self, lid, ext, name, club=None, no=None, as_=None):
+        """Start a league game against the club, or game `no` of the schedule: the lobby of that game, opened or joined
+        (as create/join answer). `as_`: which of my clubs plays, when I sub for another one too."""
+        return self._call('POST', f'/api/leagues/{_league(lid)}/play',
+                          {'ext': ext, 'name': name, 'kinds': list(KINDS),
+                           **({'no': int(no)} if no is not None else {'club': club}), **({'as': as_} if as_ else {})})
+
     def league_game(self, lid, gid):
         """One league game's player lines: {game, skaters, goalies, stars, missing}."""
         return self._call('GET', f'/api/leagues/{_league(lid)}/game/{int(gid)}')

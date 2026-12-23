@@ -466,7 +466,7 @@ def patched_text(teams32, roster):
 
 def offer_update(ctl):
     """After a Patch with 32 teams: when the open roster is a save without an active Seattle (New Season crashes with
-    it while the game runs 32 teams, rosterupdate.seattle_ready), ask "Update <name> now?": Update it now opens the
+    it while the game runs 32 teams, rosterupdate.seattle_crash), ask "Update <name> now?": Update it now opens the
     Patch tab and runs the roster update over it (its own questions and backup first), Later closes. Returns whether it asked."""
     parts = getattr(ctl, 'parts', None) or {}
     if 'rosters' not in parts or 'update' not in parts or getattr(ctl, 'shell', None) is None:
@@ -477,8 +477,8 @@ def offer_update(ctl):
         if not mine or mine['kind'] != 'save' or s is None:
             return False
         try:
-            ready = rosterupdate.seattle_ready(s.db)
-        except (KeyError, IndexError, StopIteration, TypeError, ValueError):   # no custom team tables
+            ready = not rosterupdate.seattle_crash(s.db)
+        except (KeyError, IndexError, StopIteration, TypeError, ValueError):   # team tables of another shape
             ready = False
         if ready:
             return False
@@ -1093,10 +1093,20 @@ def online_facts(setup):
     return out
 
 
-def play(setup):
+def _base_unread(setup):
+    """gamesetup.base_unread for the game Play would start, from shadPS4's log as it is now. Never raises."""
+    try:
+        return gamesetup.base_unread(gamesetup.shadnet_log(gamesetup.emu_user_dir(setup.known_emulator())),
+                                     setup.ctl.game_dir)
+    except Exception:   # noqa: BLE001 (a look must never stop Play)
+        return False
+
+
+def play(setup, sure=False):
     """Play: NHL 19 in shadPS4. Not patched (no eboot patch): the Question first (Patch first / Play as it is /
     Cancel); it returns at once. A game and update of two regions (the scan's 'mixed') get Patch first or Cancel only:
-    unpatched, that pair went black at boot (1.02 B1, PC5); patched, it plays (1.03 R1)."""
+    unpatched, that pair went black at boot (1.02 B1, PC5); patched, it plays (1.03 R1). A game that could not read its
+    own files at the last start asks first, patched or not (1.06.1); `sure`: that was answered."""
     ctl = setup.ctl
     with ctl.lock:
         doing = ctl.busy
@@ -1108,6 +1118,13 @@ def play(setup):
         ctl.say(text, 'caution')
         return {'error': text}
     shell = getattr(ctl, 'shell', None)
+    if shell is not None and not sure and _base_unread(setup):
+        shell.ask('NHL 19 could not read its files',
+                  ['At its last start NHL 19 could not read its own files and closed. Patch does not fix that.',
+                   'Install NHL 19 and update 1.60 again from their PKGs: Setup, Find game.'],
+                  [('Cancel', 'cancel', 'primary'), ('Play anyway', 'play', 'danger')],
+                  {'play': lambda: play(setup, sure=True)})
+        return None
     if shell is not None and gamesetup.load_manifest() is None:
         mixed = ((getattr(setup, 'found', None) or {}).get('game') or {}).get('mixed')
         if mixed:

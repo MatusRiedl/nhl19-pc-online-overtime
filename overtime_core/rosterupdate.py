@@ -2210,11 +2210,25 @@ def expansion_active(db):
     return out
 
 
+def has_custom_teams(db):
+    """Whether the roster brings its own custom teams (Seattle 499); the online roster's tables do not."""
+    return CUSTOM_ROSTER in db and T.CUSTOM in db
+
+
+def seattle_crash(db):
+    """Whether New Season crashes with this roster active while the game runs 32 teams: it brings a custom Seattle
+    that is empty or inactive. One without custom teams (the online roster) leaves the patched database's in place."""
+    return has_custom_teams(db) and not seattle_ready(db)
+
+
 def seattle_ready(db):
     """Whether the roster takes the 32-team switch (xmlpatch.expansion32): Seattle has players and customteams 499
     is active. The stock roster, the older default rosters (empty_expansion) and custom rosters saved before
-    expansion_active are not: New Season crashes with the switch on (ws8 run7a). Nor is a roster without the custom
-    team tables (a tester's RosterCustom save, 2026-12-19: the check used to fail on 'customrostertable')."""
+    expansion_active are not: New Season crashes with the switch on (ws8 run7a). The online roster (and a save of it)
+    has no custom team tables: the game keeps those of its own database, so what tells is the Play Now copy
+    (exhibition team 399, mirror_seattle)."""
+    if not has_custom_teams(db):
+        return ROSTER in db and bool(_mirror_rows(db))
     row = _seattle_row(db)
     return row is not None and _seattle_has_players(db) and db[T.CUSTOM].get(row, 'active') == 1
 

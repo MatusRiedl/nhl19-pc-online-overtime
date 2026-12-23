@@ -2,11 +2,14 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
 from overtime_core import sfo, xmlpatch
 from overtime_roster.app import gamesetup, launch
+
+import fakearchives
 
 # the shadPS4 program files as this system names them (gamesetup._program) and the first bytes they are written with
 WIN = sys.platform == 'win32'
@@ -27,8 +30,7 @@ def _game(root, name='NHL 19', **kw):
     (g / 'sce_sys').mkdir(parents=True)
     (g / 'sce_sys' / 'param.sfo').write_bytes(_sfo(**kw))
     (g / 'eboot.bin').write_bytes(b'\x7fELF fake eboot')
-    (g / 'databigs').mkdir()
-    (g / 'databigs' / 'game_60.big').write_bytes(b'x' * 1000)
+    fakearchives.write(g)
     return g
 
 
@@ -83,8 +85,7 @@ def test_update_without_the_base_game_is_refused(tmp_path):
     """A tester's "art layer: ...hutcardheritage/t1.gnf: neither the texture nor its folder is in the game": the folder
     held only the update's patch_*.big, so the base game's inxp_10.big was never seen. Said at the scan, not mid-patch."""
     g = _game(tmp_path)
-    (g / 'databigs' / 'game_60.big').unlink()
-    (g / 'databigs' / 'patch_inxp_56.big').write_bytes(b'x')
+    fakearchives.only_the_update(g)
     info = gamesetup.read_game(str(g))
     assert not info['ok'] and 'update files' in info['problem'] and 'inxp_10.big' in info['problem']
 
@@ -92,8 +93,7 @@ def test_update_without_the_base_game_is_refused(tmp_path):
 def test_base_with_its_update_beside_it_is_fine(tmp_path):
     base = _game(tmp_path, 'CUSA11126', app_ver='01.00')
     upd = _game(tmp_path, 'CUSA11126-UPDATE')
-    (upd / 'databigs' / 'game_60.big').unlink()
-    (upd / 'databigs' / 'patch_inxp_56.big').write_bytes(b'x')
+    fakearchives.only_the_update(upd)
     assert gamesetup.read_game(str(base))['ok'] and gamesetup.read_game(str(upd))['ok']
 
 
@@ -1094,9 +1094,7 @@ def test_the_last_run_says_which_user_the_pad_played_as(world):
 def _update(root, name, title_id='CUSA11126'):
     """The 1.60 update alone, as its PKG extracts: eboot.bin, param.sfo 1.60, its own boot.big and patch_*.big."""
     u = _game(root, name, title_id=title_id)
-    (u / 'databigs' / 'game_60.big').unlink()
-    (u / 'databigs' / 'boot.big').write_bytes(b'x')
-    (u / 'databigs' / 'patch_inxp_56.big').write_bytes(b'x')
+    fakearchives.only_the_update(u)
     return u
 
 
@@ -1252,3 +1250,81 @@ def test_commit_gb_reads_this_pc():
         assert got and got[0] >= got[1] > 0
     else:
         assert got is None
+
+
+# ---- 1.06.1: a game whose archives are not a whole 1.60 (docs/notes/reports-106-20261222.md) -----------------------
+def test_a_game_without_some_of_its_archives_is_not_ok(tmp_path):
+    """Four 1.05 crashes: a param.sfo that passed as 1.60, patch_inxp_51-56 and patch_game_93-96 not there."""
+    g = _game(tmp_path)
+    for n in [f'patch_inxp_{n}.big' for n in range(51, 57)] + [f'patch_game_{n}.big' for n in range(93, 97)]:
+        (g / 'databigs' / n).unlink()
+    info = gamesetup.read_game(str(g))
+    assert not info['ok'] and info['problem'].startswith('update 1.60 is not complete (databigs\\patch_inxp_51.big and 9 more')
+    fakearchives.write(g)
+    assert gamesetup.read_game(str(g))['ok']
+    (g / 'databigs' / 'inxp_50.big').unlink()
+    assert 'the game is not complete (databigs\\inxp_50.big is missing)' in gamesetup.read_game(str(g))['problem']
+
+
+@pytest.mark.parametrize('content', [b'', b'\0' * 4096, fakearchives.HEADER[:0x1f],
+                                     b'EB' + b'\0' * 0x16 + (5000).to_bytes(8, 'big') + b'\0' * 100])
+def test_an_archive_cut_short_or_blank_is_not_ok(tmp_path, content):
+    g = _game(tmp_path)
+    (g / 'databigs' / 'inxp_30.big').write_bytes(content)
+    assert 'databigs\\inxp_30.big is damaged or cut short' in gamesetup.read_game(str(g))['problem']
+    (g / 'databigs' / 'inxp_30.big').write_bytes(fakearchives.HEADER + b'more than the header says')
+    assert gamesetup.read_game(str(g))['ok']
+
+
+UNREAD_LOG = ('[Kernel.Fs] <Error> (rwfilesys) file_system.cpp:301 open: Opening path '
+              '/app0/nhl/data/kettle/shaders/compositetexture.rsf failed, file does not exist\n')
+
+
+def test_a_last_start_that_could_not_read_the_game_counts_until_it_is_installed_again(tmp_path):
+    g = _game(tmp_path)
+    log = tmp_path / 'user' / gamesetup.LOG_FILE
+    log.parent.mkdir(parents=True)
+    later = time.time() + 60
+
+    def unread(text):
+        log.write_text('[Loader] <Info> Run: Game id: CUSA11126\n' + text, encoding='utf-8')
+        os.utime(log, (later, later))
+        return gamesetup.base_unread(gamesetup.shadnet_log(str(tmp_path / 'user')), str(g))
+    assert unread(UNREAD_LOG) and not unread('') and not unread(UNREAD_LOG.split(' failed')[0] + ' flags = 0x0\n')
+    assert unread(UNREAD_LOG)
+    os.utime(g / 'databigs' / 'inxp_10.big', (later + 60, later + 60))
+    assert not gamesetup.base_unread(gamesetup.shadnet_log(str(tmp_path / 'user')), str(g))
+    assert not gamesetup.base_unread(None, str(g)) and not gamesetup.base_unread({'base_unread': True}, '')
+
+
+# ---- 1.06.1: a shadPS4 too old for the start command, and builds without a revision -------------------------------
+def test_a_shadps4_from_before_the_game_option_is_too_old(tmp_path):
+    def exe(name, data):
+        (tmp_path / name).write_bytes(data)
+        return str(tmp_path / name)
+    old = exe('old.exe', b'MZ' + b'\0' * 64 + b'Starting shadps4 emulator v{} \0Usage: {} <elf or eboot.bin path>')
+    assert gamesetup.too_old(old)
+    assert not gamesetup.too_old(exe('new.exe', b'MZ shadps4 \0  -g, --game <path|ID>  Specify game path to launch'))
+    assert not gamesetup.too_old(exe('other.exe', b'MZ another program'))
+    assert not gamesetup.too_old(exe('packed', b'\x7fELF shadps4 in a packed AppImage'))
+    assert not gamesetup.too_old(str(tmp_path / 'gone.exe'))
+    with pytest.raises(launch.LaunchError, match='before November 2024'):
+        launch.start(old, str(_game(tmp_path)), running=lambda: False)
+
+
+@pytest.mark.parametrize('branch, rev, desc, want, lobby', [
+    ('overtime-native-v3-106', b'', b'v.0.21.0-157-ga69079fc7', 'overtime-native-v3-106.a69079f', '?'),
+    ('overtime-native-v3-105', b'', b'v.0.21.0-154-gbc75141a0-dirty', 'overtime-native-v3-105.bc75141', '?'),
+    ('overtime-native-v3-1061', b'c' * 40, b'v.0.21.0-164-gccccccccc', 'overtime-native-v3-1061.ccccccc', '?'),
+    ('overtime-native-v3-speed', b'd' * 40, b'x', 'overtime-native-v3-speed.ddddddd', 'overtime-native-v3-speed.ddddddd'),
+    ('NHL19-Build', b'e' * 40, b'x', 'NHL19-Build.eeeeeee', 'NHL19-Build.eeeeeee'),
+    ('main', b'', b'no hash here', '?', '?')])
+def test_a_build_without_a_revision_has_a_name_in_reports_and_none_in_the_lobby(tmp_path, monkeypatch, branch, rev,
+                                                                                desc, want, lobby):
+    """The live lobby server refuses Ready between two builds of different names; '?' passes (lobby._emu_clash)."""
+    exe = tmp_path / 'shadPS4.exe'
+    exe.write_bytes(b'MZ\x86\xfd0.21.1 WIP\0\0' + (rev + b'\0' if rev else b'') + branch.encode() + b'\0' * 9 + desc
+                    + b'\0\0https://github.com/Kravickas/shadPS4.git\0\0')
+    monkeypatch.setattr(gamesetup, 'emu_user_dir', lambda e: str(tmp_path))
+    assert gamesetup.emulator_identity(str(exe))['emu'] == want
+    assert gamesetup.lobby_identity(str(exe))['emu'] == lobby

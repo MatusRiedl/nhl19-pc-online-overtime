@@ -46,6 +46,33 @@ GOALIE_ATTRS = {
     'Puck Playing Frequency': 'c_puckplayfrequency', 'Aggressiveness': 'c_aggression', 'Poise': 'c_poise',
 }
 NOT_INPUTS = {'c_overall', 'c_potential', 'c_fighting'}
+# NHL 19's attribute screen groups; field -> label. Fields missing from a schema are skipped.
+SKATER_GROUPS = [
+    ('Skating', [('c_acceleration', 'Acceleration'), ('c_agility', 'Agility'), ('c_balance', 'Balance'),
+                 ('c_endurance', 'Endurance'), ('c_speed', 'Speed'), ('c_backskating', 'Backskating')]),
+    ('Shooting', [('c_slapaccuracy', 'Slap shot accuracy'), ('c_slapshotpower', 'Slap shot power'),
+                  ('c_wristaccuracy', 'Wrist shot accuracy'), ('c_wristshotpower', 'Wrist shot power')]),
+    ('Hands', [('c_deking', 'Deking'), ('c_handeye', 'Hand-eye'), ('c_passing', 'Passing'),
+               ('c_puckcontrol', 'Puck control')]),
+    ('Checking', [('c_bodychecking', 'Body checking'), ('c_strength', 'Strength'),
+                  ('c_aggression', 'Aggressiveness'), ('c_durability', 'Durability'),
+                  ('c_fightingskill', 'Fighting skill')]),
+    ('Defense', [('c_defawareness', 'Defensive awareness'), ('c_faceoffs', 'Faceoffs'),
+                 ('c_shotblocking', 'Shot blocking'), ('c_stickchecking', 'Stick checking')]),
+    ('Senses', [('c_discipline', 'Discipline'), ('c_offawareness', 'Offensive awareness'), ('c_poise', 'Poise')]),
+]
+GOALIE_GROUPS = [
+    ('Glove / stick', [('c_gsh', 'Glove high'), ('c_gsl', 'Glove low'), ('c_ssh', 'Stick high'),
+                       ('c_ssl', 'Stick low'), ('c_5hole', 'Five hole')]),
+    ('Positioning', [('c_positioning', 'Angles'), ('c_breakaway', 'Breakaway'),
+                     ('c_reboundcontrol', 'Rebound control'), ('c_shotrecover', 'Recover'),
+                     ('c_vision', 'Vision')]),
+    ('Athletics', [('c_speed', 'Speed'), ('c_agility', 'Agility'), ('c_endurance', 'Endurance'),
+                   ('c_durability', 'Durability')]),
+    ('Puck / mind', [('c_pokecheck', 'Poke check'), ('c_passing', 'Passing'),
+                     ('c_puckplayfrequency', 'Puck playing frequency'), ('c_aggression', 'Aggressiveness'),
+                     ('c_poise', 'Poise'), ('c_consistency', 'Consistency')]),
+]
 
 
 class PackError(RuntimeError):

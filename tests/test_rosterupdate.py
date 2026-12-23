@@ -349,6 +349,22 @@ def test_a_roster_without_custom_team_tables_has_no_seattle():
 
 
 @pytest.mark.game
+def test_the_online_roster_has_seattle_and_no_new_season_warning(updated):
+    """The server's roster has no custom team tables (the game keeps its patched database's): 1.06.0 marked it "31
+    teams" and said New Season crashes with it."""
+    schema = updated[1]
+    db = tdb.Database.parse(updated[2].to_bytes(), schema)          # a copy: the fixture is shared
+    U.mirror_seattle(db)
+    online = tdb.Database([t for t in db.tables if t.name not in (U.CUSTOM_ROSTER, T.CUSTOM)], db._header)
+    assert not U.has_custom_teams(online)
+    assert U.seattle_ready(online) and not U.seattle_crash(online)
+    for i in range(online[U.ROSTER].count):                       # one from before Seattle: 31 teams, still no crash
+        if online[U.ROSTER].get(i, 'team') == U.MIRROR:
+            online[U.ROSTER].set(i, 'team', 0)
+    assert not U.seattle_ready(online) and not U.seattle_crash(online)
+
+
+@pytest.mark.game
 def test_seattle_is_active_exactly_when_it_has_players(updated):
     """Season with the 32-team switch crashed on an inactive Seattle (no team-ratings entry, ws8 run7a)."""
     raw, schema, db, todo, report = updated

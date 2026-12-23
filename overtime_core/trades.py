@@ -15,7 +15,10 @@ A move writes only the patterns the update and the Front office's signing alread
   place (the Lines tab's rule: a scratch who comes in takes every place of the one he replaces). A team still left
   with a place nobody holds gets its lines dealt again by ratings (lines.build);
 - an NHL goalie without a career row gets one (careerstats.fill: Play Now crashes without it).
-Refused, nothing changed: Seattle and Coachella Valley (custom teams with a Play Now copy, a follow-up), the All-Star,
+An online roster file (`roster_h2h`, no custom team tables) has Seattle as exhibitionteams 399 only: there it is a club
+like the others (1.06.1, the league rosters), and a player who joins it gets the bio Seattle's players have in such a
+file: team 499, no proteam, contractstatus 0.
+Refused, nothing changed: elsewhere Seattle and Coachella Valley (custom teams with a Play Now copy, a follow-up), the All-Star,
 national, Pro-Am and other copy teams, a club with no room (40 rows), a club left short of 2 goalies or 18 skaters
 (the game hangs on a team it cannot dress: rosterupdate.short_teams), and a result the verify rules (roster.py) or
 the update's checks find a new problem in.
@@ -69,11 +72,18 @@ def kind_of(position):
     return 'G' if position == U.GOALIE else 'D' if position == 3 else 'F'
 
 
+def online_file(db):
+    """`db` is an online roster file: no custom team tables, so Seattle is team 399 and nothing else."""
+    return U.CUSTOM_ROSTER not in db
+
+
 def club_teams(db):
     """{team index: league} of the clubs players can move between: the NHL's 31 and every club league
-    (rosterupdate.CLUB_LEAGUES), without the All-Star teams and Seattle's Play Now copy."""
+    (rosterupdate.CLUB_LEAGUES), without the All-Star teams and Seattle's Play Now copy (in an online file that copy is
+    Seattle: it is in)."""
+    shadow = set(U.SHADOW_TEAMS) - ({T.SEATTLE_PLAY_NOW} if online_file(db) else set())
     return {r['index']: r['league'] for r in db[T.TEAMS].rows()
-            if r['league'] in U.CLUB_LEAGUES and r['index'] not in U.SHADOW_TEAMS}
+            if r['league'] in U.CLUB_LEAGUES and r['index'] not in shadow}
 
 
 def _custom_of(db, state):
@@ -163,7 +173,7 @@ def _plan(db, state, moves):
             bad.append(f'{who} plays for no club and is not a free agent: only his copies (All-Stars, national team) '
                        'are in this roster.')
             continue
-        if to in SEATTLE_TEAMS:
+        if to in SEATTLE_TEAMS and to not in clubs:
             bad.append(SEATTLE_LATER)
             continue
         if to != FA and to not in clubs:
@@ -214,7 +224,7 @@ def _plan(db, state, moves):
     if roster.count + net > roster.max_records:
         bad.append(f'The roster table is full ({roster.max_records} rows).')
     for m in plan.moves:
-        if m.to in U.NHL:
+        if m.to in U.NHL or m.to == T.SEATTLE_PLAY_NOW:
             b = state.bio(m.pi)
             m.deal = not (b['contractstatus'] == 0 and b['contractdollars'] > 0)
     return plan
@@ -347,8 +357,10 @@ def _write(db, state, plan, deal_years):
         if m.to == FA:
             U._unsign(bios, brow, b)
             continue
-        if m.to in U.NHL:
+        if m.to in U.NHL or m.to == T.SEATTLE_PLAY_NOW:
             values = {'team': m.to, 'proteam': m.to, 'jersey': m.number, 'contractstatus': 0}
+            if m.to == T.SEATTLE_PLAY_NOW:      # an online file's Seattle: the bio names the custom team
+                values.update(team=T.SEATTLE, proteam=-1)
             if m.deal:
                 values.update(N.estimate(99), contractlength=deal_years)
         else:

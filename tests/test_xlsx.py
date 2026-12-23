@@ -56,6 +56,14 @@ def test_round_trip_keeps_types_and_text(tmp_path):
     assert back['About'] == [['format', 1]]
 
 
+def test_a_workbook_with_macros_reads_like_any_other():
+    data = minimal(sheet('<row r="1"><c r="A1"><v>7</v></c></row>'), extra={
+        '[Content_Types].xml': '<Types><Override PartName="/xl/workbook.xml" ContentType='
+                               '"application/vnd.ms-excel.sheet.macroEnabled.main+xml"/></Types>',
+        'xl/vbaProject.bin': 'not read'})
+    assert X.is_xlsx(data) and X.read(data) == {'Players': [[7]]}
+
+
 def test_sheet_names_are_cut_and_made_unique():
     data = X.write(io.BytesIO(), [('A very long sheet name that goes past the limit', [[1]]), ('a/b', [[2]]),
                                   ('A/B', [[3]])])

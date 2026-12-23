@@ -1,7 +1,7 @@
 /* League tab (js/tabs/league.js): three cards, the app's own tables, segments and buttons. */
 .tab-league .lg-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tab-league .lg { flex: 1; min-height: 0; display: grid; gap: 12px;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, .66fr) minmax(0, 1.3fr); }
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, .8fr) minmax(0, 1.2fr); }
 .tab-league .card { min-height: 0; }
 .tab-league .lg-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 12px; overflow: hidden auto; }
 .tab-league .lg-list { padding: 4px 0 8px; gap: 0; }
@@ -25,6 +25,12 @@
 .tab-league .lg-end.ot { color: var(--caution); box-shadow: inset 0 0 0 1px var(--caution); }
 .tab-league .lg-day { padding: 6px 10px 2px; font-size: 11.5px; letter-spacing: .08em; color: var(--text-3); text-transform: uppercase; }
 .tab-league .lg-note { font-size: 12px; color: var(--text-3); }
+.tab-league .lg-note.bad { color: var(--bad); }
+.tab-league .lg-play { display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--tile); box-shadow: inset 3px 0 0 var(--accent); }
+.tab-league .lg-play > * { flex: none; }
+.tab-league .lg-play-one { font-size: 14px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-league .lg-sched-pick { padding: 6px 10px; }
+.tab-league .lg-games .tbl-row.idle { cursor: default; }
 .tab-league .lg-foot { flex: none; padding: 6px 2px 2px; font-size: 12px; color: var(--text-3); }
 
 /* game center */

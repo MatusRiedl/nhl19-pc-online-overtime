@@ -74,6 +74,18 @@ def _cell(ref, value):
     return f'<c r="{ref}" t="inlineStr"><is><t{space}>{_escape(text)}</t></is></c>'
 
 
+def _cols(rows, width):
+    """The column widths: the longest text of each, 7 to 40 characters."""
+    longest = [0] * width
+    for row in rows:
+        for c, v in enumerate(row):
+            if v is not None:
+                longest[c] = max(longest[c], len(str(v)))
+    tags = ''.join(f'<col min="{c + 1}" max="{c + 1}" width="{min(40, max(7, n + 2))}" customWidth="1"/>'
+                   for c, n in enumerate(longest))
+    return f'<cols>{tags}</cols>' if tags else ''
+
+
 def _sheet_xml(rows):
     parts = []
     for r, row in enumerate(rows, start=1):
@@ -83,8 +95,9 @@ def _sheet_xml(rows):
     dim = f'A1:{_col_name(max(width, 1) - 1)}{max(len(rows), 1)}'
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<worksheet xmlns="{NS}" xmlns:r="{REL}"><dimension ref="{dim}"/>'
-            '<sheetViews><sheetView workbookViewId="0"/></sheetViews>'
-            '<sheetFormatPr defaultRowHeight="15"/>'
+            '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+            'state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>'
+            f'{_cols(rows, width)}'
             f'<sheetData>{"".join(parts)}</sheetData></worksheet>')
 
 

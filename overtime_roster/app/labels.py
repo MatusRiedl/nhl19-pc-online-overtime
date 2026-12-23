@@ -4,6 +4,7 @@ Facts from the game's own default roster (docs/notes/roster-app.md): bio height 
 birth year = year - 1900, month and day count from 0, handedness 0 = left, contract dollars in units of $5,000.
 League names are the `stockleagues` rows; country ids were read off the players' birthplaces.
 """
+from overtime_core import ratings
 
 POSITIONS = ['C', 'LW', 'RW', 'D', 'G']
 SKATER_POSITIONS = POSITIONS[:4]
@@ -38,32 +39,7 @@ def country(cid):
 
 
 # NHL 19's attribute screen groups; field -> label. Fields missing from a schema are skipped.
-SKATER_GROUPS = [
-    ('Skating', [('c_acceleration', 'Acceleration'), ('c_agility', 'Agility'), ('c_balance', 'Balance'),
-                 ('c_endurance', 'Endurance'), ('c_speed', 'Speed'), ('c_backskating', 'Backskating')]),
-    ('Shooting', [('c_slapaccuracy', 'Slap shot accuracy'), ('c_slapshotpower', 'Slap shot power'),
-                  ('c_wristaccuracy', 'Wrist shot accuracy'), ('c_wristshotpower', 'Wrist shot power')]),
-    ('Hands', [('c_deking', 'Deking'), ('c_handeye', 'Hand-eye'), ('c_passing', 'Passing'),
-               ('c_puckcontrol', 'Puck control')]),
-    ('Checking', [('c_bodychecking', 'Body checking'), ('c_strength', 'Strength'),
-                  ('c_aggression', 'Aggressiveness'), ('c_durability', 'Durability'),
-                  ('c_fightingskill', 'Fighting skill')]),
-    ('Defense', [('c_defawareness', 'Defensive awareness'), ('c_faceoffs', 'Faceoffs'),
-                 ('c_shotblocking', 'Shot blocking'), ('c_stickchecking', 'Stick checking')]),
-    ('Senses', [('c_discipline', 'Discipline'), ('c_offawareness', 'Offensive awareness'), ('c_poise', 'Poise')]),
-]
-GOALIE_GROUPS = [
-    ('Glove / stick', [('c_gsh', 'Glove high'), ('c_gsl', 'Glove low'), ('c_ssh', 'Stick high'),
-                       ('c_ssl', 'Stick low'), ('c_5hole', 'Five hole')]),
-    ('Positioning', [('c_positioning', 'Angles'), ('c_breakaway', 'Breakaway'),
-                     ('c_reboundcontrol', 'Rebound control'), ('c_shotrecover', 'Recover'),
-                     ('c_vision', 'Vision')]),
-    ('Athletics', [('c_speed', 'Speed'), ('c_agility', 'Agility'), ('c_endurance', 'Endurance'),
-                   ('c_durability', 'Durability')]),
-    ('Puck / mind', [('c_pokecheck', 'Poke check'), ('c_passing', 'Passing'),
-                     ('c_puckplayfrequency', 'Puck playing frequency'), ('c_aggression', 'Aggressiveness'),
-                     ('c_poise', 'Poise'), ('c_consistency', 'Consistency')]),
-]
+SKATER_GROUPS, GOALIE_GROUPS = ratings.SKATER_GROUPS, ratings.GOALIE_GROUPS
 # Not on the card any more (1.01, plan R1): c_potential is not the game's potential (42 or 66 on every row) and
 # c_overall's use is unknown (the game shows skill_overall). A kept edit of either from 1.00 is dropped (myedits.load);
 # the names stay for a change still made through session.edit (beta1's calls, tools).

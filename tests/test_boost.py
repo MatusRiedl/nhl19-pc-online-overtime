@@ -647,6 +647,25 @@ def test_a_portable_crashing_build_does_not_hold_play_or_the_switch(sc, monkeypa
         assert 'own user folder' in boost.refused(str(own))
 
 
+def test_a_portable_shadps4_too_old_to_start_does_not_hold_play_or_the_switch(sc, monkeypatch, tmp_path):  # noqa: F811
+    """1.05 reports: a player's shadPS4 0.3.1 stopped with "Provided file -g does not exist" at every Play."""
+    own = tmp_path / 'own' / 'shadPS4.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'MZ Starting shadps4 emulator')
+    monkeypatch.setattr(boost, 'own_portable', lambda exe: boost.same(exe, str(own)))
+    sc.emulator = str(own)
+    assert sc._play_exe()[1:] == (sc.build, '') and boost.refused(str(own)) is None
+    tile = sc._emulator_tile({'build': None, 'too_old': True}, lambda *a: a)
+    assert tile[1:3] == ('Too old', 'bad') and 'Play starts the Overtime build' in tile[3]
+
+
+@pytest.mark.parametrize('emu, label', [
+    ('overtime-native-v3-106.a69079f', 'Overtime Native v3'), ('overtime-native-v3-1061.1234567', 'Overtime Native v3'),
+    ('overtime-native-v2-r2.1234567', 'Overtime Native v2'), ('overtime-native-v30.1234567', 'shadPS4 (overtime-native-v30)')])
+def test_each_releases_build_is_known_as_ours(emu, label):
+    assert boost.label_of(emu) == label and boost.custom(emu) is label.startswith('shadPS4')
+
+
 def test_the_submit_note_is_there_only_for_kravickas_without_auto(sc, world, monkeypatch):  # noqa: F811
     from overtime_roster.app import emusettings
     # Linux and macOS offer no Kravickas build: added here, so the notes are checked there too

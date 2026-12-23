@@ -3,6 +3,8 @@ read-only. Standings, leaders, the games newest first and a game center for the 
 the roster open in this app (the server sends the game's player ids only: roster game_id); an id this roster does not
 know shows as "#<jersey>". The tab asks the server on show and every POLL seconds while it shows. Admins change a
 league on the server's web page (/league-admin), which Manage opens in the browser. docs/league-admin.md.
+1.06.1: a GM starts a league game here ("Play league game", or a game of the schedule): the server opens its lobby, or
+joins the one the opponent waits in, and the Multiplayer tab takes over (MultiplayerCtl.play_league).
 """
 import datetime
 import re
@@ -15,6 +17,7 @@ from .registry import Part
 from .session import BIOS
 
 POLL = 60               # seconds between asks while the tab shows
+PLAY_POLL = 15          # seconds between looks at who waits for me, while the tab shows
 LEADERS = 20            # rows per leaders list
 LEAGUE_ID = re.compile(r'^[a-z0-9][a-z0-9-]{1,23}$')
 POSITIONS = ('C', 'LW', 'RW', 'D', 'G')    # the box score's PosType (docs/notes/game-box-score.md)
@@ -45,6 +48,11 @@ def _short_date(iso):
         d = datetime.date.fromisoformat(iso)
     except (TypeError, ValueError):
         return iso or ''
+    return f'{MONTHS[d.month - 1]} {d.day}'
+
+
+def _day(epoch):
+    d = datetime.datetime.fromtimestamp(epoch)
     return f'{MONTHS[d.month - 1]} {d.day}'
 
 
@@ -93,7 +101,8 @@ def compare(g):
 
 class LeagueCtl(Part):
     SLICES = {'league': 'view'}
-    CALLS = {'lg_pick': 'pick', 'lg_game': 'pick_game', 'lg_refresh': 'refresh', 'lg_manage': 'manage'}
+    CALLS = {'lg_pick': 'pick', 'lg_game': 'pick_game', 'lg_refresh': 'refresh', 'lg_manage': 'manage',
+             'lg_play': 'play', 'lg_opponent': 'pick_opponent'}
     TAB = 'league'
 
     def __init__(self, ctl):
@@ -114,6 +123,11 @@ class LeagueCtl(Part):
         self.detail = None          # GET /api/leagues/<lid>/game/<gid>, or None
         self.updated = None         # time of the last good answer
         self.last = 0.0             # time of the last ask
+        self.mine = None            # POST /api/leagues/<lid>/me: what I can do in it; None: an older server, or no id yet
+        self.mine_last = 0.0
+        self.club = None            # the opponent picked for "Play league game" (a club), None: the first one
+        self.play_error = ''
+        self.playing = False        # a start is on its way
 
     # --- the server ----------------------------------------------------------------------------------------------
     def base(self):
@@ -123,6 +137,34 @@ class LeagueCtl(Part):
         if self.make_client is not None:
             return self.make_client(self.base())
         return self.ctl.parts['multiplayer'].client()
+
+    def my_ext(self):
+        mp = self.ctl.parts.get('multiplayer')
+        return mp.ext()[0] if mp is not None else None
+
+    def _ask_mine(self, client, lid):
+        """What I can do in the league, or None: no ShadNet id, a server before 1.06.1."""
+        ext = self.my_ext()
+        if not ext or not lid:
+            return None
+        try:
+            return client.league_me(lid, ext)
+        except LC.LobbyRefused:
+            return None
+
+    def look_mine(self):
+        """Only my part again: the opponent may wait in a lobby by now."""
+        with self.lock:
+            lid, self.mine_last = self.lid, self.now()
+        try:
+            mine = self._ask_mine(self.client(), lid)
+        except LC.LobbyError:
+            return                  # the next full look says so
+        with self.lock:
+            if self.lid != lid or mine == self.mine:
+                return
+            self.mine = mine
+        self.ctl.changed('league')
 
     def fetch(self):
         """One ask: the catalog, the league in view, the picked game's lines. Not under any lock while it waits."""
@@ -139,6 +181,7 @@ class LeagueCtl(Part):
                 # first time here: the newest league that has clubs, else the newest
                 lid, gid = next((x['id'] for x in catalog if x.get('clubs')), ids[0] if ids else None), None
             data = c.league(lid) if lid else None
+            mine = self._ask_mine(c, lid)
             games = (data or {}).get('games') or []
             if gid not in [g['game_id'] for g in games]:
                 gid = games[0]['game_id'] if games else None
@@ -157,7 +200,8 @@ class LeagueCtl(Part):
         with self.lock:
             if self.lid != asked[0]:        # another league was picked while this waited: its own ask fills the tab
                 return
-            self.catalog, self.lid, self.data = catalog, lid, data
+            self.catalog, self.lid, self.data, self.mine = catalog, lid, data, mine
+            self.mine_last = self.now()
             if self.gid == asked[1]:        # else: another game was picked meanwhile, keep it and its lines
                 self.gid, self.detail = gid, detail
             self.state, self.error, self.updated, self.last = 'ok', '', self.now(), self.now()
@@ -203,8 +247,11 @@ class LeagueCtl(Part):
                     self.poller = None
                     return
                 due = self.now() - self.last >= POLL
+                look = self.mine is not None and self.now() - self.mine_last >= PLAY_POLL
             if due:
                 self._guard(self.fetch)
+            elif look:
+                self._guard(self.look_mine)
 
     # --- calls ------------------------------------------------------------------------------------------------------
     def pick(self, lid):
@@ -214,6 +261,7 @@ class LeagueCtl(Part):
             if lid == self.lid:
                 return {'ok': True}
             self.lid, self.data, self.gid, self.detail = lid, None, None, None
+            self.mine, self.club, self.play_error = None, None, ''
         self.ctl.changed('league')
         self._spawn(self.fetch, 'lg-fetch')
         return {'ok': True}
@@ -241,6 +289,44 @@ class LeagueCtl(Part):
                 self.ctl.changed('league')
             self._spawn(one, 'lg-game')
         return {'ok': True}
+
+    def pick_opponent(self, club):
+        with self.lock:
+            if club not in [self._key(x) for x in (self.mine or {}).get('opponents') or []]:
+                return {'error': 'not a club of this league'}
+            self.club, self.play_error = club, ''
+        self.ctl.changed('league')
+        return {'ok': True}
+
+    @staticmethod
+    def _key(x):
+        """The opponent row's value in the picker: 'MTL', or 'TOR:MTL' when I play for several clubs (I sub for one)."""
+        return f"{x['as']}:{x['club']}" if x.get('as') else x['club']
+
+    def play(self, club=None, no=None):
+        """Start a league game: against `club` (a _key), or game `no` of the schedule. Its lobby opens on the Multiplayer
+        tab."""
+        if no is not None and (isinstance(no, bool) or not isinstance(no, int)):
+            return {'error': 'not a game'}
+        with self.lock:
+            lid = self.lid
+            if self.playing or not lid or not (club or no):
+                return {'ok': False}
+            self.playing, self.play_error = True, ''
+        self.ctl.changed('league')
+        got = {}
+        try:
+            as_, _, them = (club or '').rpartition(':')
+            got = self.ctl.parts['multiplayer'].play_league(lid, them or None, no, as_ or None)
+        finally:
+            with self.lock:
+                self.playing, self.play_error = False, got.get('error') or ''
+            self.ctl.changed('league')
+        if got.get('ok'):
+            self.ctl.host.send('goto', 'multiplayer')
+        else:
+            self._spawn(self.look_mine, 'lg-mine')      # the refusal may mean the game was played meanwhile
+        return got
 
     def refresh(self):
         self._spawn(self.fetch, 'lg-fetch')
@@ -271,11 +357,13 @@ class LeagueCtl(Part):
         with self.lock:
             state, error, catalog, lid, data = self.state, self.error, list(self.catalog), self.lid, self.data
             gid, detail, updated = self.gid, self.detail, self.updated
+            mine, club, play_error, playing = self.mine, self.club, self.play_error, self.playing
         name = self.namer()
         out = {'state': state, 'error': error, 'server': self.ctl.setup.server['host'],
                'updated': time.strftime('%H:%M', time.localtime(updated)) if updated else '',
                'leagues': [{'value': x['id'], 'label': x['name']} for x in catalog], 'pick': lid,
-               'league': None, 'standings': [], 'leaders': None, 'days': [], 'game': None, 'gid': gid}
+               'league': None, 'standings': [], 'leaders': None, 'days': [], 'game': None, 'gid': gid, 'play': None,
+               'schedule': []}
         if not data:
             return out
         lg = data['league']
@@ -287,6 +375,10 @@ class LeagueCtl(Part):
                          'clubs': len(data.get('standings') or []), 'games': len(games)}
         out['standings'] = [{'rank': n, **{k: r.get(k) for k in ('club', 'gm', 'gp', 'w', 'l', 'ol', 'pts', 'diff')}}
                             for n, r in enumerate(data.get('standings') or [], 1)]
+        out['official'] = lg.get('games') == 'official'
+        if data.get('schedule') is not None:        # a server before 1.06.1 has none, and starts no league games
+            out['play'] = self._play(mine, club, play_error, playing)
+            out['schedule'] = self._schedule(data['schedule'], mine)
         if data.get('leaders'):
             out['leaders'] = self._leaders(data['leaders'], name)
         today = datetime.datetime.now().astimezone().date()
@@ -295,8 +387,8 @@ class LeagueCtl(Part):
             when = _local(g.get('date'))
             label = _day_label(when.date(), today) if when else ''
             days.setdefault(label, []).append({
-                'id': g['game_id'], 'host': g['host_club'], 'guest': g['guest_club'], 'hg': g['host_goals'],
-                'gg': g['guest_goals'], 'winner': g.get('winner_club'),
+                'id': g['game_id'], 'no': g.get('league_game'), 'host': g['host_club'], 'guest': g['guest_club'], 'hg': g['host_goals'],
+                'gg': g['guest_goals'], 'winner': g.get('winner_club'), 'sim': bool(g.get('simulated')),
                 'ending': ENDINGS.get(g.get('ending'), ''), 'ot': g.get('ending') in ('ot', 'so')})
         out['days'] = [{'label': k, 'games': v} for k, v in days.items()]
         picked = next((g for g in games if g['game_id'] == gid), None)
@@ -304,11 +396,82 @@ class LeagueCtl(Part):
             out['game'] = self._game(picked, detail, lg, gid in (data.get('boxes') or []), name)
         return out
 
+    def _play(self, mine, club, error, busy):
+        """The "Play league game" block: my club, the opponents to pick from and the picked one, or `why` I cannot start
+        one now (`off`: the button is there all the same, greyed out); `lobby`: I sit in a lobby already."""
+        mp = self.ctl.parts.get('multiplayer')
+        out = {'why': '', 'off': False, 'club': '', 'opponents': [], 'pick': None,
+               'button': 'Play league game', 'note': '', 'error': error,
+               'busy': busy, 'lobby': bool(mp is not None and mp.code), 'roster': ''}
+        if mine is None:
+            out['why'] = ('' if self.my_ext() else
+                          'Sign in to ShadNet on the Multiplayer tab to play in this league.')
+            out['off'] = bool(out['why'])
+            return out
+        r = mine.get('roster')
+        if r:
+            out['roster'] = f"League roster: version {r['version']}, {_day(r['time'])}"
+        out['club'] = mine.get('club') or ''
+        if not mine.get('can'):
+            out['why'] = mine.get('why') or ''
+            out['off'] = bool(out['why'] and out['club'])       # who is no GM here has no button
+            return out
+        ops = [x for x in mine.get('opponents') or [] if x.get('can') or x.get('waiting')]
+        if not ops:
+            out['off'] = True
+            out['why'] = ('Nobody else is in this league yet.' if not mine.get('opponents') else
+                          'Your schedule is played: no league game is left for you.' if mine.get('games') else
+                          'No game with your club is on the schedule yet. A league admin adds games on the admin page.')
+            return out
+
+        def label(x):
+            has = 'waits for you' if x['waiting'] else f"{x['open']} to play" if x['open'] else f"played {x['played']}"
+            return (f"As {x['as']}: " if several else '') + f"{x['club']} · {x['gm']} ({has})"
+        several = len(mine.get('clubs') or []) > 1
+        soon = {g['no']: n for n, g in enumerate(mine.get('games') or [])}
+        ops.sort(key=lambda x: (not x['waiting'], soon.get(x['next'], 9999), x['played'], x['club']))
+        out['opponents'] = [{'value': self._key(x), 'label': label(x)} for x in ops]
+        x = next((x for x in ops if self._key(x) == club), ops[0])
+        out['pick'], out['club'] = self._key(x), x.get('as') or out['club']
+        out['button'] = 'Join league game' if x['waiting'] else 'Play league game'
+        no = x['waiting_no'] if x['waiting'] else x['next']
+        game = next((g for g in mine.get('games') or [] if g['no'] == no), None)
+        met = f"You two have played {x['played']}." if x['played'] else 'You two have not met yet.'
+        out['note'] = (f"{x['gm']} waits in the lobby of game {no}." if x['waiting'] and no else
+                       f"{x['gm']} waits in the lobby." if x['waiting'] else
+                       f"Game {no}: {game['away']} at {game['home']}"
+                       + (f", {_short_date(game['date'])}" if game.get('date') else '') + f'. {met}' if game else
+                       f'It gets the next game number. {met}')
+        return out
+
+    @staticmethod
+    def _schedule(rows, mine):
+        """The league's games in order: what was played with its score, what is open with whether I can start it."""
+        mine = mine or {}
+        clubs, can = {x['club'] for x in mine.get('clubs') or []} or {mine.get('club')} - {None}, bool(mine.get('can'))
+        ok = {(x.get('as') or mine.get('club'), x['club']) for x in mine.get('opponents') or [] if x.get('can') or x.get('waiting')}
+        out = []
+        for g in rows:
+            my = bool(clubs & {g['home'], g['away']})
+            played = g['state'] == 'played'
+            out.append({'no': g['no'], 'home': g['home'], 'away': g['away'], 'date': _short_date(g.get('date')),
+                        'state': g['state'], 'id': g.get('game_id') if played else None,
+                        'score': f"{g['away_goals']} – {g['home_goals']}" if g.get('home_goals') is not None else '',
+                        'ending': ENDINGS.get(g.get('ending'), '') if played and g.get('ending') != 'reg' else '',
+                        'mine': my, 'play': my and can and g['state'] == 'open' and not g.get('playing')
+                        and bool(ok & {(g['home'], g['away']), (g['away'], g['home'])}),
+                        'sim': bool(g.get('simulated')), 'playing': bool(g.get('playing')),
+                        'title': (f"Game {g['no']}: {g['away']} ({g.get('away_gm') or 'no GM'}) at {g['home']} "
+                                  f"({g.get('home_gm') or 'no GM'})" + (', simulated' if g.get('simulated') else ''))})
+        return out
+
     @staticmethod
     def _leaders(raw, name):
-        sk = [{'name': name(r['player_id'], r.get('jersey')), 'club': r['club'], 'gp': r['gp'], 'g': r['g'],
+        def who(r):         # a league with its own roster: the server knows the names (its ids are not this app's)
+            return r.get('player') or name(r['player_id'], r.get('jersey'))
+        sk = [{'name': who(r), 'club': r['club'], 'gp': r['gp'], 'g': r['g'],
                'a': r['a'], 'pts': r['pts']} for r in raw.get('skaters') or []]
-        gl = [{'name': name(r['player_id'], r.get('jersey')), 'club': r['club'], 'gp': r['gp'],
+        gl = [{'name': who(r), 'club': r['club'], 'gp': r['gp'],
                'sv_pct': _pct(r.get('sv_pct')), 'gaa': '' if r.get('gaa') is None else f"{r['gaa']:.2f}",
                'w': r.get('w', 0)} for r in raw.get('goalies') or []]
 
@@ -321,8 +484,9 @@ class LeagueCtl(Part):
     @staticmethod
     def _game(g, detail, lg, has_lines, name):
         when = _local(g.get('date'))
-        out = {'id': g['game_id'], 'host': g['host_club'], 'guest': g['guest_club'], 'host_gm': g['host_gm'],
-               'guest_gm': g['guest_gm'], 'hg': g['host_goals'], 'gg': g['guest_goals'], 'winner': g.get('winner_club'),
+        out = {'id': g['game_id'], 'no': g.get('league_game'), 'host': g['host_club'], 'guest': g['guest_club'], 'host_gm': g['host_gm'] or 'No GM',
+               'guest_gm': g['guest_gm'] or 'No GM', 'sim': bool(g.get('simulated')),
+               'host_sub': bool(g.get('host_sub')), 'guest_sub': bool(g.get('guest_sub')), 'hg': g['host_goals'], 'gg': g['guest_goals'], 'winner': g.get('winner_club'),
                'ending': ENDINGS.get(g.get('ending'), ''), 'ot': g.get('ending') in ('ot', 'so'),
                'when': when.strftime('%b %d %H:%M').replace(' 0', ' ') if when else '',
                'compare': compare(g), 'stars': [], 'skaters': {}, 'goalies': [], 'lines': 'off'}
@@ -338,11 +502,15 @@ class LeagueCtl(Part):
             out['lines'] = 'missing'
             return out
         out['lines'] = 'on'
-        by_id, jerseys = {}, {}
+        by_id, jerseys, said = {}, {}, {}
+
+        def who(r):
+            return r.get('player') or said.get((r['player_id'], r['club'])) or name(r['player_id'], r.get('jersey'))
         for r in (detail.get('skaters') or []) + (detail.get('goalies') or []):
             jerseys[(r['player_id'], r['club'])] = r.get('jersey')
+            said[(r['player_id'], r['club'])] = r.get('player')
         for r in detail.get('skaters') or []:
-            row = {'name': name(r['player_id'], r.get('jersey')), 'pos': _pos(r.get('pos')), 'g': r.get('g') or 0,
+            row = {'name': who(r), 'pos': _pos(r.get('pos')), 'g': r.get('g') or 0,
                    'a': r.get('a') or 0, 'pts': r.get('pts') or 0, 'pm': r.get('pm') or 0, 'sog': r.get('sog') or 0,
                    'hits': r.get('hits') or 0}
             out['skaters'].setdefault(r['club'], []).append(row)
@@ -350,11 +518,12 @@ class LeagueCtl(Part):
         for club in out['skaters']:
             out['skaters'][club].sort(key=lambda x: (-x['pts'], -x['g'], x['name']))
         for r in detail.get('goalies') or []:
-            row = {'name': name(r['player_id'], r.get('jersey')), 'club': r['club'], 'sa': r.get('sa'),
+            row = {'name': who(r), 'club': r['club'], 'sa': r.get('sa'),
                    'sv': r.get('sv'), 'sv_pct': _pct(r.get('sv_pct')), 'dec': r.get('dec') or ''}
             out['goalies'].append(row)
             by_id[(r['player_id'], r['club'])] = f"{row['sv']} SV, {row['sv_pct']}"
         for s in sorted(detail.get('stars') or [], key=lambda s: s['star']):
-            out['stars'].append({'star': s['star'], 'name': name(s['player_id'], jerseys.get((s['player_id'], s['club']))), 'club': s['club'],
+            out['stars'].append({'star': s['star'], 'club': s['club'],
+                                 'name': who({**s, 'jersey': jerseys.get((s['player_id'], s['club']))}),
                                  'line': by_id.get((s['player_id'], s['club']), '')})
         return out

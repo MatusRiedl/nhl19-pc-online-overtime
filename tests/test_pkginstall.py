@@ -9,7 +9,9 @@ from collections import namedtuple
 import pytest
 
 from overtime_core import sfo
-from overtime_roster.app import pkginstall
+from overtime_roster.app import gamesetup, pkginstall
+
+import fakearchives
 
 Usage = namedtuple('Usage', 'total used free')
 
@@ -28,9 +30,7 @@ def _game_files(folder, app_ver, title='CUSA11126'):
     (folder / 'sce_sys').mkdir(parents=True)
     (folder / 'sce_sys' / 'param.sfo').write_bytes(_sfo(title, app_ver))
     (folder / 'eboot.bin').write_bytes(b'\x7fELF fake eboot')
-    if app_ver == '01.00':
-        (folder / 'databigs').mkdir()
-        (folder / 'databigs' / 'inxp_10.big').write_bytes(b'x' * 100)
+    fakearchives.write(folder, base=app_ver == '01.00', update=app_ver != '01.00')
 
 
 def _full_pkg(path, title='CUSA11126', category='gp', app_ver='01.60'):
@@ -191,8 +191,7 @@ def test_a_broken_folder_or_the_other_region_is_no_reason(home, case):
     else:
         _game_files(games / 'NHL 19', '01.60' if case == 'update only' else '01.00')
         if case == 'update only':
-            (games / 'NHL 19' / 'databigs').mkdir()
-            (games / 'NHL 19' / 'databigs' / 'patch_10.big').write_bytes(b'x')
+            assert gamesetup.read_game(str(games / 'NHL 19'))['problem'].startswith("only NHL 19's update files")
         else:
             os.remove(games / 'NHL 19' / 'eboot.bin')
         game_dir = games / 'NHL 19'
@@ -436,9 +435,7 @@ class LabelledTool(FakeTool):
             return super().__call__(args, **kw)
         out = pathlib.Path(args[2]) / pkginstall.title_of(args[1])
         _game_files(out, '01.60')
-        (out / 'databigs').mkdir()
-        for name in ('boot.big', 'patch_inxp_56.big') + (('inxp_10.big',) if self.whole else ()):
-            (out / 'databigs' / name).write_bytes(b'x')
+        fakearchives.write(out, base=self.whole)
 
         class Proc:
             returncode = 0

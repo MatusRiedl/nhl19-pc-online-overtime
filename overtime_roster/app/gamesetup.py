@@ -638,11 +638,71 @@ def read_game(game_dir):
         info['problem'] = (f"only NHL 19's update files are in {base}, not the game itself (databigs\\inxp_10.big and "
                            "the other game archives are missing). Press Find game and pick eboot.bin in the game's own "
                            "folder: the update moves beside it")
+    elif archives_problem(base, update):
+        info['problem'] = archives_problem(base, update)
     elif _data_not_160(game_dir):
         info['problem'] = _data_not_160(game_dir)
     else:
         info['ok'] = True
     return info
+
+
+# The archives every good 1.60 start opened, CUSA11126 and CUSA11116 alike (237 players' logs, 2026-12-22). Four 1.05
+# crashes came from a game whose param.sfo passed as 1.60 with ten of the update's archives not there.
+BASE_ARCHIVES = ('boot.big', 'inxp_00.big', 'inxp_10.big', 'inxp_30.big', 'inxp_40.big', 'inxp_50.big', 'game_60.big',
+                 'game_70.big', 'game_80.big', 'game_90.big')
+UPDATE_ARCHIVES = tuple(f'patch_inxp_{n}.big' for n in range(51, 57)) + tuple(f'patch_game_{n}.big' for n in range(91, 97))
+
+
+def archives_problem(base, update=None):
+    """Why the game's archives (databigs, the base and update folder together) are not a whole 1.60, or '': some are not
+    there, or a file is shorter than its own header says (a copy or an unpack that stopped). Reads names, sizes and
+    each file's first 32 bytes."""
+    there = {}
+    for root in (base, update):
+        try:
+            there.update({n.lower(): os.path.join(root, 'databigs', n)
+                          for n in gamefiles.listdir(os.path.join(root, 'databigs'))} if root else {})
+        except OSError:
+            continue
+    for names, what, fix in ((BASE_ARCHIVES, 'the game is not complete', 'Install NHL 19 again from its PKG'),
+                             (UPDATE_ARCHIVES, 'update 1.60 is not complete', 'Install update 1.60 again from its PKG')):
+        gone = [n for n in names if n not in there]
+        if gone:
+            more = f' and {len(gone) - 1} more are missing' if len(gone) > 1 else ' is missing'
+            return f'{what} (databigs\\{gone[0]}{more}). {fix} with Find game'
+        short = next((n for n in names if _cut_short(there[n])), None)
+        if short:
+            return f'{what} (databigs\\{short} is damaged or cut short). {fix} with Find game'
+    return ''
+
+
+def _cut_short(path):
+    """True when an archive has no archive header, or is shorter than the size in it (bytes 0x18-0x1f). One that cannot
+    be read just now is not judged."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(0x20)
+        size = os.path.getsize(path)
+    except OSError:
+        return False
+    return len(head) < 0x20 or head[:2] != b'EB' or int.from_bytes(head[0x18:0x20], 'big') > size
+
+
+def base_unread(log, game_dir):
+    """True when shadPS4's last run (shadnet_log) could not read the game's own base archives and they have not changed
+    since: it then closes at start, patched or not (15 reports from 1.01 to 1.05; no good run of 253 shows the sign).
+    Why the files do not read is not known, so Play asks and does not refuse."""
+    if not (log or {}).get('base_unread') or not game_dir:
+        return False
+    for name in ('inxp_10.big', 'inxp_50.big'):
+        try:
+            st = os.stat(gamefiles.locate(game_dir, f'databigs/{name}'))
+        except OSError:
+            return False
+        if max(st.st_mtime, st.st_ctime) > (log.get('when') or 0):
+            return False            # installed again after that run
+    return True
 
 
 def _data_not_160(game_dir):
@@ -863,7 +923,8 @@ def shadnet_log(user_dir):
         return m.group(1) == b'true' if m else None
     out.update(branch=branch.group(1).decode('ascii', 'replace') if branch else '', own_config=flag(_CFG_OWN),
                shadnet_on=flag(_CFG_SHADNET), network_on=flag(_CFG_NET),
-               disabled_globally=b'shadNet disabled globally' in head)
+               disabled_globally=b'shadNet disabled globally' in head,
+               base_unread=b'/nhl/data/kettle/shaders/compositetexture.rsf failed' in head)
     pads, opened = [int(m.group(1)) for m in _PADS.finditer(head)], _PAD_OPEN.search(head)
     out.update(pads=max(pads) if pads else None, pad_user=int(opened.group(1)) if opened else None)
     gpu, driver = _GPU_MODEL.search(head), _AMD_DRIVER.search(head)
@@ -1004,27 +1065,43 @@ def save_dir(user_dir, user_id=None):
 # ---- which shadPS4 build (its exe carries the version block the log prints at start) -------------------------
 # 'v0.20.1 WIP', the 40-hex revision, the branch, the short description, the remote: NUL-separated, in .rdata
 # (log: "Starting shadps4 emulator v0.21.1 WIP", "Revision ...", "Branch main"). Any build will do: the network code
-# is the same in the official one and the NHL19-Build fork (docs/notes/shadps4-network.md).
-_SCM = re.compile(rb'(?<![\x20-\x7e])(\d+\.\d+\.\d+[ A-Za-z0-9.+-]{0,24})\x00+([0-9a-f]{40})\x00+([\x20-\x7e]{1,80})'
+# is the same in the official one and the NHL19-Build fork (docs/notes/shadps4-network.md). The revision is empty in
+# Overtime Native v3 of 1.05 and 1.06 (built in a git worktree): the description's hash ('v.0.21.0-157-ga69079fc7')
+# stands in for it.
+_SCM = re.compile(rb'(?<![\x20-\x7e])(\d+\.\d+\.\d+[ A-Za-z0-9.+-]{0,24})\x00+(?:([0-9a-f]{40})\x00+)?([\x20-\x7e]{1,80})'
                   rb'\x00+([\x20-\x7e]{1,80})\x00+(https?://[\x20-\x7e]{1,200})\x00')
-_builds = {}            # (path, size, mtime) -> emulator_build()
+_DESC_REV = re.compile(rb'-g([0-9a-f]{7,40})(?:-dirty)?\Z')
+_builds = {}            # (path, size, mtime) -> (emulator_build(), too_old())
 
 
 def emulator_build(emu_exe):
     """{'version', 'rev', 'branch', 'remote'} of a shadPS4 exe, or None when the exe carries no version block (another
     program, an exe we cannot read). Reads the exe (about 60 MB) once per size and time."""
+    build = _exe_facts(emu_exe)[0]
+    return dict(build) if build else None
+
+
+def too_old(emu_exe):
+    """True for a Windows shadPS4 from before 0.5.0 (November 2024): it does not know the `-g <eboot.bin>` every start
+    uses and stops with "Provided file -g does not exist" (a player's 0.3.1, crash reports of 1.05). Told by the
+    option's name, which every build since carries in its help text. Another program, or an exe we cannot read: False."""
+    return _exe_facts(emu_exe)[1]
+
+
+def _exe_facts(emu_exe):
     try:
         st = os.stat(emu_exe)
     except OSError:
-        return None
+        return None, False
     key = (os.path.normcase(os.path.abspath(emu_exe)), st.st_size, st.st_mtime_ns)
     if key not in _builds:
         try:
             data = _read(emu_exe)
         except OSError:
-            return None
-        _builds[key] = _scm_block(data)
-    return dict(_builds[key]) if _builds[key] else None
+            return None, False
+        _builds[key] = (_scm_block(data), data[:2] == b'MZ' and b'--game' not in data
+                        and (b'shadPS4' in data or b'shadps4' in data))
+    return _builds[key]
 
 
 def _scm_block(data):
@@ -1033,7 +1110,10 @@ def _scm_block(data):
     while i >= 0:
         for m in _SCM.finditer(data, max(0, i - 400), i + 220):
             if m.start(5) == i + 1:
-                version, rev, branch, _desc, remote = (g.decode('ascii', 'replace') for g in m.groups())
+                if not m.group(2) and not _DESC_REV.search(m.group(4)):
+                    continue
+                version, rev, branch, _desc, remote = (g.decode('ascii', 'replace') for g in (
+                    m.group(1), m.group(2) or _DESC_REV.search(m.group(4)).group(1), *m.groups()[2:]))
                 return {'version': version.strip(), 'rev': rev, 'branch': branch, 'remote': remote}
         i = data.find(b'\x00http', i + 1)
     return None
@@ -1364,6 +1444,20 @@ def emulator_identity(emu_exe):
         out['timing'] = f"vblank{int(gpu.get('vblank_frequency', 60))},neo{int(bool(general.get('neo_mode', False)))}"
     except (OSError, ValueError, TypeError, AttributeError, SetupError):
         out['timing'] = '?'
+    return out
+
+
+# the Overtime Native builds whose name the lobby server compares (lobby._emu_clash refuses two different names)
+_LOBBY_NAMES = ('overtime-native-v3-speed', 'overtime-native-v3', 'overtime-native-v2')
+
+
+def lobby_identity(emu_exe):
+    """emulator_identity as Ready sends it. A newer Overtime Native build goes as '?', as 1.05 and 1.06 sent it (their
+    exe had no revision to read): under its own name the server would refuse Ready between two versions of our build."""
+    out = emulator_identity(emu_exe)
+    branch = (out.get('emu') or '').rsplit('.', 1)[0]
+    if branch.startswith('overtime-native-') and branch not in _LOBBY_NAMES:
+        out['emu'] = '?'
     return out
 
 

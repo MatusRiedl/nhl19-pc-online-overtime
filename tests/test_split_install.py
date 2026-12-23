@@ -8,6 +8,7 @@ import pytest
 
 from overtime_core import eb, gamefiles, overlay, textpack
 from overtime_roster.app import gamesetup
+import fakearchives
 from test_gamesetup import _sfo
 from test_textpack import make_eb
 
@@ -56,6 +57,8 @@ def test_either_folder_is_the_pair(split, pick):
     assert gamefiles.rel(game, str(update / 'databigs' / 'patch_inxp_56.big')) == 'databigs/patch_inxp_56.big'
     assert gamefiles.locate(game, 'databigs/inxp_00.big') == str(base / 'databigs' / 'inxp_00.big')
     assert gamefiles.locate(game, 'databigs/patch_inxp_51.big') == str(update / 'databigs' / 'patch_inxp_51.big')
+    fakearchives.write(base, update=False)
+    fakearchives.write(update, base=False)
     info = gamesetup.read_game(game)
     assert info['ok'] and info['app_ver'] == '01.60' and info['update'] == str(update)
 
@@ -132,6 +135,8 @@ def test_text_layer_on_a_split_install(split_game, pick):
 def test_setup_lists_the_pair_once_and_launches_the_base(split, tmp_path, monkeypatch):
     from overtime_roster.app import launch
     base, update = split
+    fakearchives.write(base, update=False)
+    fakearchives.write(update, base=False)
     user = tmp_path / 'shadPS4'
     user.mkdir()
     (user / 'config.json').write_text(json.dumps({'General': {'install_dirs': [{'enabled': True, 'path': str(tmp_path)}]}}))

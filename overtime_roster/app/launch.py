@@ -59,6 +59,9 @@ def start(emu_exe, game_dir, patch_file=None, running=None, popen=subprocess.Pop
     run = exe or emu_exe
     if not os.path.isfile(run):
         raise LaunchError(f'shadPS4 not found: {run}')
+    if gamesetup.too_old(run):
+        raise LaunchError('this shadPS4 is from before November 2024 and too old for Overtime to start: choose an '
+                          'Overtime build in Setup')
     game = gamesetup.read_game(game_dir)
     if not game['ok']:
         raise LaunchError(f'cannot start {game_dir}: {game["problem"]}')

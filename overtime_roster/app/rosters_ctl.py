@@ -458,8 +458,8 @@ class RostersCtl(Part):
         return hit[1]
 
     def fits(self, saves):
-        """{save folder: True | False | None} of the saves read so far: whether the roster has an active Seattle
-        (rosterupdate.seattle_ready; None: it cannot be read). The others are read in a job (Setup hears when it is
+        """{save folder: True | False | None} of the saves read so far: whether New Season takes the roster with 32
+        teams (rosterupdate.seattle_crash; None: it cannot be read). The others are read in a job (Setup hears when it is
         done); each is read again only after it changed."""
         out, todo = {}, []
         for s in saves:
@@ -492,7 +492,7 @@ class RostersCtl(Part):
     def _fit(self, src):
         try:
             db, _label = sources.load(src, self.ctl.game)
-            return bool(rosterupdate.seattle_ready(db))
+            return not rosterupdate.seattle_crash(db)
         except Exception as err:   # noqa: BLE001 (only a mark: a save that cannot be read says so when opened)
             self.ctl.host.log(f'{src.name}: could not tell whether Seattle is in ({err}).')
             return None

@@ -466,7 +466,8 @@ class SetupController(Part):
             krav.join(15)
             status = gamesetup.status(emu or None)
             return {
-                'emulators': emus, 'emulator': emu, 'build': build, 'user_dir': user, 'games': games, 'game': game,
+                'emulators': emus, 'emulator': emu, 'build': build, 'user_dir': user,
+                'too_old': bool(emu) and gamesetup.too_old(emu), 'games': games, 'game': game,
                 'follow_game': follow, 'saves': gamesetup.save_dir(user) if user else '',
                 'status': status, 'teams32': patch_ctl.installed_teams32(status),
                 'overlay': overlay.status(follow or game_dir) if game and game['ok'] else None,
@@ -1085,7 +1086,7 @@ class SetupController(Part):
         build must download first."""
         current = self.known_emulator()
         own = current if current and boost.build_of(current) is None else (self.boost.get('emulator') or '')
-        if own and os.path.isfile(own) and boost.own_portable(own) and not boost.crashing_exe(own):    # 1.04 G5
+        if own and os.path.isfile(own) and boost.own_portable(own) and not boost.unusable(own):    # 1.04 G5
             return own, None, ('Your shadPS4 keeps its saves in its own user folder, so NHL 19 starts on it, not on the '
                                f'{self._build_label()} build.')
         build = self.build
@@ -2923,6 +2924,10 @@ class SetupController(Part):
         if f.get('running'):
             return tile('emulator', 'Running', 'caution',
                         'NHL 19 is running. Close it before you save or delete a roster.')
+        if f.get('too_old'):
+            return tile('emulator', 'Too old', 'bad',
+                        'Your shadPS4 is too old: it is from before November 2024 and cannot be started by Overtime. Play '
+                        'starts the Overtime build chosen below. Your shadPS4 and its saves stay as they are.')
         if build is None:
             return tile('emulator', 'Found', 'good', 'Found shadPS4. It does not say which version it is.')
         emu = f"{build['branch']}.{build['rev'][:7]}"
@@ -2944,6 +2949,10 @@ class SetupController(Part):
         version = (game.get('app_ver') or '').lstrip('0') or '?'
         needed = gamesetup.APP_VER.lstrip('0')
         done = self._pkg_done(game)      # a game PKG's own update step for this folder (setup_install_pkg)
+        if game.get('ok') and gamesetup.base_unread(f.get('log'), game.get('path')):
+            return tile('game', 'Cannot be read', 'bad',
+                        "At its last start NHL 19 could not read its own files (databigs\\inxp_10.big and others) and "
+                        'closed. Install NHL 19 and update 1.60 again from their PKGs with Find game.')
         if game.get('ok'):
             came = f", installed from {done['file']}" if done and done['file'] else ''
             return tile('game', f"{version} · {game['title_id']}", 'good',

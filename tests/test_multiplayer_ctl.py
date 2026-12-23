@@ -104,6 +104,14 @@ class FakeService:
         self.you = 1
         return {'token': 'secret-token', 'you': 1, 'lobby': self.lobby}
 
+    def league_play(self, lid, ext, name, club=None, no=None, as_=None):
+        self._go('league_play', lid, ext, name, club, no, as_)
+        self.lobby = self.view(mode='versus', roster_mode='server', league={
+            'id': lid, 'name': 'Demo', 'no': 12, 'home': 'MTL', 'home_gm': 'Mona', 'away': 'TOR', 'away_gm': 'Tory',
+            'date': '2026-12-20', 'round': 1, 'mine': 'away'})
+        self.you = 0
+        return {'token': 'secret-token', 'you': 0, 'lobby': self.lobby}
+
     def ready(self, code, token, value=True, patch=None, game=None, caps=None):
         self.caps = caps
         if caps and not value and patch is None and game is None:     # the caps announcement after create/join
@@ -146,7 +154,7 @@ class FakeService:
 
     def state(self, code, token, **kw):
         self._go('state', code, token, *(['live', kw['live']] if 'live' in kw else []))
-        return {**self.lobby, 'you': 0, **({'live_ok': self.live_ok} if 'live' in kw and self.live_ok is not None else {})}
+        return {**self.lobby, 'you': self.you, **({'live_ok': self.live_ok} if 'live' in kw and self.live_ok is not None else {})}
 
     def leave(self, code, token):
         self._go('leave', code, token)
@@ -873,6 +881,54 @@ def test_ready_is_manual_without_presses_or_after_a_manual_title(mp, monkeypatch
     assert c.presses == [] and mp.game['ready_manual'] is True
 
 
+def test_goalie_only_leaves_ready_to_the_player(mp, monkeypatch):
+    c = ready_rig(mp, monkeypatch, stages=((0, 'lobby'), (20, 'setup'), (90, 'searching')))
+    mp.lobby = {'position_lock': True}
+    assert mp.set_goalie(True) == {'ok': True}
+    mp._ready('emu')
+    assert c.presses == [] and mp.game['ready_manual'] is True
+    assert 90 <= c.t <= 90 + MC.WATCH_POLL                  # the card waits on 'pick G' until their own READY
+    c = ready_rig(mp, monkeypatch, stages=((0, 'setup'),), until=5000)
+    mp._ready('emu')
+    assert c.presses == [] and MC.GOALIE_WAIT <= c.t <= MC.GOALIE_WAIT + MC.WATCH_POLL
+    mp.lobby = {'position_lock': False}                     # switched off on the server: READY pressed as ever
+    c = ready_rig(mp, monkeypatch, stages=((0, 'setup'),), after_press='searching')
+    mp._ready('emu')
+    assert len(c.presses) == 1
+
+
+@pytest.mark.parametrize('goalie, stage, presses', [
+    (True, 'setup', 1), (True, 'searching', 1), (True, 'lobby', 2), (True, None, 2), (False, 'setup', 2)])
+def test_the_second_title_press_never_readies_a_goalie_before_the_pick(mp, monkeypatch, goalie, stage, presses):
+    monkeypatch.setattr(MC.keypress, 'works', lambda: True)
+    monkeypatch.setattr(MC.keypress, 'cross_key', lambda emu: 0x0D)
+    mp.lobby = {'position_lock': True, 'players': [{'stage': None}]}
+    mp.me, mp.sleep, sent = 0, lambda s: None, []
+
+    def press(key):
+        sent.append(key)
+        mp.lobby = {'position_lock': True, 'players': [{'stage': stage}]}
+        return True
+    mp.press = press
+    mp.set_goalie(goalie)
+    mp._titles('emu')
+    assert len(sent) == presses
+
+
+def test_goalie_only_shows_where_the_server_offers_it_and_ends_with_the_lobby(mp):
+    start_lobby(mp)
+    assert mp.view()['lobby']['goalie'] is None             # a server before 1.06.1, or its switch off
+    mp.lobby = {**mp.service.lobby, 'position_lock': True}
+    assert mp.view()['lobby']['goalie'] == {'on': False}
+    mp.set_goalie(True)
+    mp.game = {'phase': 'ready', 'note': '', 'manual': False, 'ready_manual': True}
+    view = mp.view()
+    assert view['lobby']['goalie'] == {'on': True}
+    assert view['game']['steps'][3] == {'text': MC.GOALIE_STEP, 'state': 'now'}
+    mp._left('')
+    assert mp.goalie_only is False
+
+
 def test_ready_stops_when_the_game_closes(mp, monkeypatch):
     c = ready_rig(mp, monkeypatch, until=20)
     mp._ready('emu')
@@ -1253,6 +1309,23 @@ def test_the_host_announces_its_recipe_and_caps_the_guest_its_caps(mp):
     guest.set_ext('5')
     guest.join('K7M2Q')
     assert [a[0] for a in guest.service.announced] == ['ready'] and guest.me == 1
+
+
+def test_the_guest_who_becomes_the_host_sets_a_recipe_once(mp):
+    """1.06.1: the recipe leaves with the host; a league lobby often lives on with the one who stayed."""
+    mp.set_name('Me')
+    mp.set_ext('5')
+    mp.join('K7M2Q')
+    svc = mp.service
+    svc.announced.clear()
+    mp.poll_once()
+    assert svc.announced == []                           # still the guest
+    svc.lobby, svc.you = svc.view(match=None), 0         # Bo left
+    mp.poll_once()
+    assert [a[0] for a in svc.announced] == ['match']    # the caps are known already; nobody's Ready is touched
+    matchsetup.check(svc.recipe)
+    mp.poll_once()
+    assert len(svc.announced) == 1
 
 
 def match_lobby(mp, emu_sha=None):
@@ -3864,3 +3937,29 @@ console.log(JSON.stringify({
     left, right = ['translate(24 42.5)', 'translate(176 42.5)', 'visible'], ['translate(176 42.5)', 'translate(24 42.5)', 'visible']
     assert out['ends'] == [[None, None, None], left, left, left, right, right]
     assert out['fresh'] == {}                                    # no goalie seen yet: not placed, still hidden
+
+
+def test_a_league_game_has_a_lobby_with_its_game_and_roster_fixed(mp):
+    mp.set_name('Me')
+    mp.set_ext('5')
+    assert mp.play_league('demo', 'MTL') == {'ok': True}
+    assert mp.service.calls[0] == ('league_play', 'demo', 5, 'Me', 'MTL', None, None)
+    v = mp.view()['lobby']
+    assert v['league'] == {'name': 'Demo', 'no': 12, 'home': 'MTL', 'home_gm': 'Mona', 'away': 'TOR', 'away_gm': 'Tory',
+                           'date': 'Dec 20', 'club': 'TOR', 'them': 'Mona'}
+    assert v['mode_pick'] is None and v['roster_mode'] == {'mode': 'league', 'edit': False}
+    mp._apply(dict(mp.service.lobby, league=dict(mp.service.lobby['league'], no=None, date=None)))
+    assert mp.view()['lobby']['league']['no'] is None
+    assert 'Leave' in mp.play_league('demo', 'MTL')['error']
+
+
+def test_a_sub_says_which_club_plays(mp):
+    mp.set_name('Me')
+    mp.set_ext('5')
+    assert mp.play_league('demo', 'MTL', as_='BOS') == {'ok': True}
+    assert mp.service.calls[0] == ('league_play', 'demo', 5, 'Me', 'MTL', None, 'BOS')
+
+
+def test_a_plain_lobby_is_no_league_game(mp):
+    start_lobby(mp)
+    assert mp.view()['lobby']['league'] is None

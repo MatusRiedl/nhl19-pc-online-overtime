@@ -33,6 +33,7 @@ from . import (boost, crashreport as CR, crossplay, emusettings, firstrun, gamel
                livegame, lobby_client as LC, matchsetup, onlineemu, onlinetag, patch_ctl, paths, shadnet)
 from . import careercheck
 from . import gamerec, replaylocal as RLOC, replayup as RUP
+from .league_ctl import _short_date as short_date
 from .registry import Part
 
 POLL = 3.0              # seconds between `state` asks while in a lobby
@@ -68,6 +69,8 @@ READY_GAP = 15          # seconds before READY is pressed again while no search 
 READY_TRIES = 3
 READY_BLIND = 45        # a server that never says 'setup' (before v0.10.0): READY this long after the title presses
 READY_WAIT = 240        # then the card says to press READY
+GOALIE_WAIT = 600       # goalie only: how long the card keeps telling the player to pick G before it moves on
+GOALIE_STEP = 'Game Setup: press L3, pick G, then ✕ (READY). Already searching? Press ○ first'
 LAUNCHING = ('launching', 'matched')
 # the quick phrases of the hotkeys (Ctrl+Shift+F1..F6 while the game window exists)
 PHRASES = ('gg', 'Good game, rematch?', 'Nice one!', 'Unlucky', 'One sec', 'Ready?')
@@ -193,6 +196,7 @@ def _ticket_key(ticket):
 class MultiplayerCtl(Part):
     SLICES = {'multiplayer': 'view'}
     CALLS = {'mp_set_name': 'set_name', 'mp_set_ext': 'set_ext', 'mp_set_press': 'set_press', 'mp_refresh': 'refresh',
+             'mp_set_goalie': 'set_goalie',
              'mp_create': 'create', 'mp_join': 'join', 'mp_ready': 'ready', 'mp_leave': 'leave',
              'mp_launch_now': 'launch_now', 'mp_set_rule': 'set_rule', 'mp_roster_mode': 'set_roster_mode', 'mp_net': 'set_net',
              'mp_reset_rules': 'reset_rules', 'mp_set_chel_rule': 'set_chel_rule',
@@ -224,6 +228,7 @@ class MultiplayerCtl(Part):
         self.sn_login = shadnet.login           # seams for tests
         self.sn_register = shadnet.register
         self.press_title = prefs.get('press', True) is not False
+        self.goalie_only = False    # 1.06.1: I pick G on Game Setup, so READY is mine (this lobby only, never saved)
         self.show_hud = prefs.get('hud', True) is not False     # the card and the chat over the game
         self.show_link = prefs.get('link', True) is not False   # the connection readout in the game's corner
         self.share_live = prefs.get('live', True) is not False  # 1.03 L5: my online matches' live score goes to the server
@@ -281,6 +286,7 @@ class MultiplayerCtl(Part):
         self.game = None            # the launch card: {phase, note, manual, failed}
         self.rules = None           # lab override of the rules the launch bakes ({rule: value}); else the lobby's
         self.launched_for = None    # (code, token) the launch was started for
+        self.now_host = None        # (code, token) of the lobby whose host left and made me the host (_took_over)
         self.job = None
         self.poller = None
         # seams for tests
@@ -434,6 +440,17 @@ class MultiplayerCtl(Part):
             self._remember()
         self._changed()
         return {'ok': True}
+
+    def set_goalie(self, on):
+        with self.mlock:
+            self.goalie_only = bool(on)
+        self._changed()
+        return {'ok': True}
+
+    def _goalie(self):
+        """I play goalie only in this lobby: my switch, while the server says its Game Setup lets me pick."""
+        with self.mlock:
+            return self.goalie_only and (self.lobby or {}).get('position_lock') is True
 
     # --- the lobby service ---------------------------------------------------------------------------------------
     def url(self):
@@ -698,6 +715,11 @@ class MultiplayerCtl(Part):
                 raise
         return self._enter('join', enter)
 
+    def play_league(self, lid, club=None, no=None, as_=None):
+        """The League tab's "Play league game" (1.06.1): the lobby of a league game, opened, or joined where the opponent
+        waits. The server fixes its game (Versus), its roster (the league's) and its number."""
+        return self._enter('league', lambda ext, name: self.client().league_play(lid, ext, name, club, no, as_))
+
     def _enter(self, what, call):
         ext, _from = self.ext()
         name = self.my_name()
@@ -740,6 +762,20 @@ class MultiplayerCtl(Part):
             if self.me == 0 and hasattr(client, 'match'):
                 self._apply(client.match(code, token, matchsetup.recipe(self.ctl.setup._xml())))
             self._apply(client.ready(code, token, False, caps=caps()))
+        except (LC.LobbyError, matchsetup.MatchSetupError, xmlpatch.PatchError, AttributeError, TypeError) as err:
+            self.ctl.host.log(f'Multiplayer: the match setup was not announced ({err}).')
+
+    def _took_over(self):
+        """The host left and this player is the host now (1.06.1): the recipe left with the old host, so this app sets its
+        own, else the next game of the lobby falls back to patches that must be equal."""
+        with self.mlock:
+            key, self.now_host = self.now_host, None
+            if key is None or key != (self.code, self.token) or self.me != 0 or (self.lobby or {}).get('match'):
+                return
+        client = self.client()
+        try:
+            if hasattr(client, 'match'):
+                self._apply(client.match(*key, matchsetup.recipe(self.ctl.setup._xml())))
         except (LC.LobbyError, matchsetup.MatchSetupError, xmlpatch.PatchError, AttributeError, TypeError) as err:
             self.ctl.host.log(f'Multiplayer: the match setup was not announced ({err}).')
 
@@ -921,7 +957,7 @@ class MultiplayerCtl(Part):
             try:
                 plays = (self._lobby_exe() or emu) if plan is not None else emu
                 game = dict(gamesetup.game_identity(self.ctl.game_dir) if self.ctl.game_dir else {},
-                            **gamesetup.emulator_identity(plays), app=VERSION, cpu=gamesetup.cpu_tag())
+                            **gamesetup.lobby_identity(plays), app=VERSION, cpu=gamesetup.cpu_tag())
             except Exception as err:   # the identity is for the log: Ready goes on without it
                 self.ctl.host.log(f'Multiplayer: the game could not be read ({err!r}).')
                 game = {}               # the tag still goes: the lobby compares it
@@ -1936,6 +1972,7 @@ class MultiplayerCtl(Part):
     def _left(self, note):
         with self.mlock:
             self.code = self.token = self.lobby = None
+            self.goalie_only = False
             self.live_matched = False
             self.sent_roster = self.roster_note = None
             self.launched_for = None
@@ -2019,6 +2056,7 @@ class MultiplayerCtl(Part):
             if _down_text(self.error):
                 self.error = ''
         self._apply(lobby)
+        self._took_over()
         if live is not None and 'live_ok' not in lobby:     # a server older than 1.03 takes no live score
             self.ctl.host.log('Multiplayer: the server takes no live scores; the reader stops for this game.')
             self._live_stop(reader)
@@ -2031,7 +2069,9 @@ class MultiplayerCtl(Part):
             if not self.code:
                 return
             self.lobby = lobby
-            self.me = int(lobby.get('you', self.me))
+            was, self.me = self.me, int(lobby.get('you', self.me))
+            if was > 0 and self.me == 0 and lobby.get('kind') != 'chel':
+                self.now_host = (self.code, self.token)
             self._replay_ticket(lobby.get('replay_ticket'))    # 1.03 A2: no ticket in this answer: no upload
             key = (self.code, self.token)
             news = self._chat_news(key, lobby)
@@ -2359,6 +2399,8 @@ class MultiplayerCtl(Part):
             signed_in()
         sent = self.press(key)
         self.sleep(TITLE_GAP)
+        if self._goalie() and self._my_stage() in ('setup', 'searching', 'matched'):
+            return      # Game Setup is open already: this ✕ would be READY, before the player picked G
         sent = self.press(key) and sent
         if not sent:
             self._phase('title', manual=True)
@@ -2380,6 +2422,11 @@ class MultiplayerCtl(Part):
         if manual or not self._presses() or self._chel():
             # a CHEL lobby: no Game Setup stage ever comes, and a blind ✕ would land on World of Chel's screens
             self._phase('ready', ready_manual=True)
+            self._goalie_wait()
+            return
+        if self._goalie():
+            self._phase('ready', ready_manual=True)
+            self._goalie_wait()
             return
         self._phase('ready')
         key = keypress.cross_key(emu)
@@ -2404,6 +2451,14 @@ class MultiplayerCtl(Part):
                 last, tries = self.now(), tries + 1
             self.sleep(WATCH_POLL)
         self._phase('ready', ready_manual=True)
+
+    def _goalie_wait(self):
+        """Goalie only: the card stays on 'pick G' until the player's own READY starts the search (GOALIE_WAIT s at
+        most). A ✕ from the app would pick whatever the open picker has marked, or search before the pick."""
+        start = self.now()
+        while (self._goalie() and self.running() and self.now() - start < GOALIE_WAIT
+               and self._my_stage() not in ('searching', 'matched')):
+            self.sleep(WATCH_POLL)
 
     def _watch(self, emu, hooked):
         """Until the game closes. The card moves on by itself with the lobby's stages."""
@@ -2909,6 +2964,7 @@ class MultiplayerCtl(Part):
         other = next((p for p in players if not p['you']), None)
         host = self.me == 0
         cap = lobby.get('cap') if isinstance(lobby.get('cap'), int) else 2
+        lg = lobby.get('league') if isinstance(lobby.get('league'), dict) else None     # a league game (1.06.1)
         rules = (None if chel else   # None: a CHEL lobby (settings in the game) or a server before M3b
                  self._rules_view(lobby, host) if isinstance(lobby.get('rules'), dict) else None)
         return {'code': lobby.get('code'), 'public': bool(lobby.get('public')), 'state': lobby.get('state'),
@@ -2919,14 +2975,15 @@ class MultiplayerCtl(Part):
                 'side_pick': ({'edit': lobby.get('state') not in LAUNCHING, 'mine': mine['side'] if mine else 0}
                               if chel and (lobby.get('split') or lobby.get('picks')) else None),
                 'mode': lobby.get('mode') if chel else self._mode(), 'game': self._game_name(), 'mode_pick': (
-                    {'edit': host and lobby.get('state') not in LAUNCHING} if 'mode' in lobby else None),
+                    {'edit': host and lobby.get('state') not in LAUNCHING} if 'mode' in lobby and not lg else None),
+                'league': self._league_view(lg) if lg else None,
                 'waiting': lobby.get('waiting'), 'players': players, 'rules': rules,
                 # 0.98.0: a drop-in CHEL lobby's served settings (None: not a CHEL lobby, or a server without them)
                 'chel_rules': (self._chel_rules_view(lobby, host)
                                if chel and isinstance(lobby.get('chel_rules'), dict) else None),
                 # 0.99.1: the created-player stat level (every CHEL mode)
                 'chel_stats': self._chel_stats_view(lobby, host) if chel else None,
-                'roster_mode': (None if 'roster_mode' not in lobby else
+                'roster_mode': ({'mode': 'league', 'edit': False} if lg else None if 'roster_mode' not in lobby else
                                 {'mode': lobby.get('roster_mode'), 'uploaded': bool(lobby.get('host_roster')),
                                  'edit': host and lobby.get('state') not in LAUNCHING,
                                  **self._roster_sent_view(lobby, host)}),
@@ -2935,6 +2992,8 @@ class MultiplayerCtl(Part):
                 'net': (None if chel or 'net' not in lobby or not (lobby.get('p2p_open') or lobby.get('net') == 'p2p')
                         else {'mode': 'p2p' if lobby.get('net') == 'p2p' else 'server',
                               'edit': host and lobby.get('state') not in LAUNCHING, 'open': bool(lobby.get('p2p_open'))}),
+                # 1.06.1: goalie only (None: not Versus, or a server whose Game Setup has no position picker)
+                'goalie': {'on': self.goalie_only} if lobby.get('position_lock') is True else None,
                 'chat': [{'n': c['n'], 'name': str(c.get('name') or ''), 'text': str(c.get('text') or ''),
                           'mine': c.get('who') == self.me}
                          for c in (lobby.get('chat') or [])[-CHAT_SHOWN:] if isinstance(c, dict) and isinstance(c.get('n'), int)],
@@ -2948,6 +3007,16 @@ class MultiplayerCtl(Part):
                 'bench': bool(mine and mine['bench']),
                 'path': list(CHEL_PATHS.get(lobby.get('mode'), ())) if chel else [],
                 'wrong_mode': chel and 'this lobby plays' in str(lobby.get('waiting') or '')}
+
+    @staticmethod
+    def _league_view(lg):
+        """The league game this lobby is for: its league, clubs, GMs, number and date, and my club in it (`club`). `no`
+        None: these two have no game left, so another one here does not count."""
+        text = {k: str(lg.get(k) or '') for k in ('name', 'home', 'home_gm', 'away', 'away_gm')}
+        no = lg.get('no') if isinstance(lg.get('no'), int) else None
+        mine = lg.get('mine') if lg.get('mine') in ('home', 'away') else None
+        return {**text, 'no': no, 'date': short_date(lg.get('date')), 'club': text[mine] if mine else '',
+                'them': text[('away' if mine == 'home' else 'home') + '_gm'] if mine else ''}
 
     @staticmethod
     def _chel_stats_view(lobby, host):
@@ -3023,6 +3092,8 @@ class MultiplayerCtl(Part):
                     text = 'Press ✕ on the title screen'
                 if i == at + 3 and not chel and (game.get('ready_manual') or not self._presses()):
                     text = 'Press ✕ (READY) on Game Setup'
+                if i == at + 3 and self._goalie():
+                    text = GOALIE_STEP
                 steps.append({'text': text, 'state': 'done' if i < now else 'now' if i == now else 'todo'})
         return {'phase': phase, 'game': self._game_name(), 'note': game.get('note') or '',
                 'warn': game.get('warn') or '', 'manual': bool(game.get('manual')), 'steps': steps,

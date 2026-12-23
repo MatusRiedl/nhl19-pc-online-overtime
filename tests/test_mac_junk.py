@@ -8,6 +8,7 @@ import pytest
 from overtime_core import gamefiles, xmlpatch
 from overtime_roster.app import cachemove, gamesetup, onlinetag
 
+import fakearchives
 from test_gamesetup import _game, world  # noqa: F401 (the fixture)
 from test_onlinetag import game  # noqa: F401 (the fixture)
 
@@ -67,12 +68,12 @@ def test_the_clean_game_check_does_not_see_finder_files(world):  # noqa: F811
 def test_appledouble_files_are_not_archives(tmp_path):
     g = _game(tmp_path)
     _finder(str(g / 'databigs'))
-    assert [os.path.basename(p) for p in gamefiles.archives(str(g))] == ['game_60.big']
+    assert sorted(os.path.basename(p) for p in gamefiles.archives(str(g))) == sorted(
+        gamesetup.BASE_ARCHIVES + gamesetup.UPDATE_ARCHIVES)
     assert gamesetup.read_game(str(g))['ok']
     # an update-only folder is still told apart: `._game_60.big` beside patch files is no base archive
     u = _game(tmp_path, 'upd')
-    (u / 'databigs' / 'game_60.big').unlink()
-    (u / 'databigs' / 'patch_inxp_56.big').write_bytes(b'x')
+    fakearchives.only_the_update(u)
     (u / 'databigs' / '._inxp_10.big').write_bytes(b'x')
     info = gamesetup.read_game(str(u))
     assert not info['ok'] and 'update files' in info['problem']

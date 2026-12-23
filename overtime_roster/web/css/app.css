@@ -76,6 +76,18 @@ a:hover { color: var(--accent-hi); text-decoration: underline; }
 .compact .header .by { display: inline-flex; align-items: center; gap: 8px; font-size: 9.5px; }
 .compact .header .logo { height: 14px; margin-top: 0; }
 .compact .crumb { display: none; }
+/* the smallest windows: the logo a size smaller, in the middle between the app buttons and Play */
+@media (max-width: 1130px) {
+  .header, .compact .header { padding-left: 330px; padding-right: 220px; }
+  .header .brand { gap: 12px; white-space: nowrap; }
+  .header .wordmark { font-size: 30px; }
+  .header .logo { height: 20px; }
+}
+/* while Play shows a download it is twice as wide: it gets the room of "Brought to you by" */
+@media (max-width: 1230px) {
+  .app .header:has(.playnow.getting) { padding-left: 330px; padding-right: 350px; }
+  .header:has(.playnow.getting) .vsep, .header:has(.playnow.getting) .by { display: none; }
+}
 /* the green Play NHL 19 button, top right on every tab; grey until a game is found */
 .playnow { position: absolute; top: 16px; right: 20px; z-index: 2; display: inline-flex; align-items: center; gap: 9px;
   height: 42px; padding: 0 20px 0 16px; border: 0; border-radius: 4px; overflow: hidden; cursor: default;
@@ -99,6 +111,7 @@ a:hover { color: var(--accent-hi); text-decoration: underline; }
   font-style: var(--head-style); font-weight: 700; font-size: 15px; letter-spacing: .1em; text-transform: uppercase;
   color: #fff; white-space: nowrap; transition: filter .15s var(--ease); }
 .appdock .dk img { width: 32px; height: 32px; flex: none; }
+.appdock .dk b i { font-style: normal; }
 /* the other apps: quiet (grey, icon dimmed) until pointed at, then their own colour; the app you are in is lit in its own
    colour (Overtime's orange) with "You are here" under it (docs/ui/app-dock-kit/DESIGN.md) */
 .appdock .dk.blue { --c: #1FA3E8; border-radius: 4px 0 0 4px; }
@@ -124,7 +137,12 @@ a:hover { color: var(--accent-hi); text-decoration: underline; }
 .appdock .tip strong { display: block; font-family: var(--font-head); font-stretch: var(--head-stretch); font-weight: 700;
   font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--c); }
 .appdock .tip span { display: block; margin-top: 5px; font-size: 12.5px; line-height: 1.45; color: var(--text-soft); }
-@media (max-width: 1250px) { .appdock .dk { padding: 0 8px; } .appdock .dk b { display: none; } }
+/* narrow windows: a size smaller, and the names without "PC". The other apps do this from 1250 px; Overtime's logo is wider */
+@media (max-width: 1450px) {
+  .appdock .dk { padding: 0 9px 0 5px; gap: 6px; font-size: 12.5px; letter-spacing: .05em; }
+  .appdock .dk img { width: 26px; height: 26px; }
+  .appdock .dk b i, .appdock .dk.here::after { display: none; }
+}
 .compact .appdock { top: 6px; height: 32px; }
 .compact .appdock .dk { font-size: 13px; }
 .compact .appdock .dk img { width: 24px; height: 24px; }
@@ -161,46 +179,45 @@ a:hover { color: var(--accent-hi); text-decoration: underline; }
 .keycap.round { min-width: 20px; width: 20px; padding: 0; border-radius: 50%; font-size: 11px; }
 .keycap:hover { background: rgba(255, 255, 255, .12); }
 
-/* --- support strip under the tab row, on every tab (0.98.0, as Faceoff 0.30.0): coffee first, Discord second ---------- */
-.tabs:has(+ .support) { margin-bottom: 6px; }
-.support { position: relative; z-index: 1; flex: none; display: flex; align-items: center; gap: 10px;
-  width: max-content; max-width: calc(100% - 32px); margin: 0 auto 10px; padding: 3px 3px 3px 14px;
+/* --- support strip under the tab row, on every tab (0.98.0; sizes as Faceoff bf1e303): coffee first, Discord second --- */
+.tabs:has(+ .support) { margin-bottom: 4px; }
+.support { position: relative; z-index: 1; flex: none; display: flex; align-items: center; gap: 12px;
+  width: max-content; max-width: calc(100% - 32px); margin: 0 auto 8px; padding: 3px 3px 3px 18px;
   border-radius: 999px; border: 1px solid var(--line-hi);
   background: linear-gradient(180deg, rgba(34, 41, 50, .88), rgba(24, 29, 35, .92));
   box-shadow: 0 6px 22px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .04); }
-.sup-heart { flex: none; color: var(--accent); font-size: 14px; line-height: 1; text-shadow: 0 0 10px var(--glow); }
-.sup-text { min-width: 0; font-size: 13.5px; line-height: 1.2; color: var(--text-2); white-space: nowrap; overflow: hidden;
+.sup-heart { flex: none; color: var(--accent); font-size: 17px; line-height: 1; text-shadow: 0 0 10px var(--glow); }
+.sup-text { min-width: 0; font-size: 15px; line-height: 1.2; color: var(--text-2); white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .sup-short { display: none; }
-.support .discord, .support .kofi, .support .logs { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px;
-  padding: 0 13px 0 10px; border: 0; border-radius: 999px; color: #fff; font: inherit; font-size: 12.5px; font-weight: 700;
+.support .discord, .support .kofi, .support .logs { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 32px;
+  padding: 0 16px 0 12px; border: 0; border-radius: 999px; color: #fff; font: inherit; font-size: 14px; font-weight: 700;
   letter-spacing: .02em; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .3);
   transition: transform .16s var(--ease), filter .16s, background .16s; }
 .support .discord { background: #5865f2; }
-.support .discord svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
-.support .kofi { padding-left: 5px; border: 1px solid rgba(255, 244, 231, .16);
+.support .discord svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+.support .kofi { padding-left: 6px; border: 1px solid rgba(255, 244, 231, .16);
   background: linear-gradient(135deg, #9d6535 0%, #bf7a3f 100%); }
-.support .kofi .cup { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px;
-  border-radius: 50%; background: rgba(255, 248, 240, .18); font-size: 11.5px; line-height: 1;
+.support .kofi .cup { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 23px; height: 23px;
+  border-radius: 50%; background: rgba(255, 248, 240, .18); font-size: 14px; line-height: 1;
   font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
 .support .discord:hover, .support .kofi:hover, .support .logs:hover { transform: translateY(-1px); filter: brightness(1.08); }
 .support .discord:active, .support .kofi:active, .support .logs:active { transform: translateY(0); filter: brightness(.95); }
 .support .discord:focus-visible, .support .kofi:focus-visible, .support .logs:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 2px; }
 /* Logs (1.01, logs.js): a plain tile, a red dot while the newest game crashed and no report of it went */
-.support .logs { position: relative; padding: 0 13px 0 9px; background: var(--tile-hi); box-shadow: inset 0 0 0 1px var(--line-hi); }
-.support .logs svg { width: 15px; height: 15px; flex: none; }
+.support .logs { position: relative; padding: 0 16px 0 11px; background: var(--tile-hi); box-shadow: inset 0 0 0 1px var(--line-hi); }
+.support .logs svg { width: 17px; height: 17px; flex: none; }
 .support .logs .dot { position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%;
   background: var(--bad); box-shadow: 0 0 0 2px var(--panel-deep); }
 @media (max-width: 900px) { .sup-long { display: none; } .sup-short { display: inline; } }
-@media (max-width: 640px) { .sup-text, .sup-heart { display: none; } .support { padding-left: 3px; } }
+@media (max-width: 700px) { .sup-text, .sup-heart { display: none; } .support { padding-left: 3px; } }
 /* a phone-wide window (375 px): the Logs pill ran past the edge; the coffee and Discord pills keep their marks only */
 @media (max-width: 480px) { .support .kofi .t, .support .discord .t { display: none; } .support .discord { padding: 0 10px; } }
 /* short windows: the strip costs a row, so it is a step smaller and the tab row gives some of its margin back */
 @media (max-height: 720px) {
-  .tabs:has(+ .support) { margin-bottom: 3px; }
-  .support { margin-bottom: 6px; padding: 2px 2px 2px 12px; gap: 8px; }
-  .sup-text { font-size: 12.5px; }
-  .support .discord, .support .kofi, .support .logs { height: 24px; font-size: 12px; }
+  .tabs:has(+ .support) { margin-bottom: 2px; }
+  .support { margin-bottom: 3px; padding: 2px 2px 2px 15px; }
+  .support .discord, .support .kofi, .support .logs { height: 28px; }
 }
 
 /* --- the stage holding the tabs ------------------------------------------------------------------------------------- */

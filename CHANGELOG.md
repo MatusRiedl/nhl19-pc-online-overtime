@@ -2,11 +2,31 @@
 
 What changed in each version, for players.
 
-## Unreleased
+## 1.06.1 (2026-12-23)
+
+Windows only, as 1.06.0: the Linux AppImage and the Mac dmg stay 1.00.0. The emulator is the one from 1.06.0, so there is
+nothing more to download.
 
 ### New
 
-- **Notes beside the Build dropdown** (Setup, Boost performance), each shown only while it applies:
+- **League games (alpha).** The League tab has a **Play league game** button: pick the opponent, or a game of the
+  schedule, and the app opens a lobby only the two of you can use. The other GM's League tab says **Join league game**.
+  - Every league game has a number, and only games started this way count in new leagues. Any other game between two GMs is
+    an exhibition. Leagues made before keep counting every game until their admin changes it.
+  - Every league can have its own roster. League games always use its newest version; the game downloads it by itself.
+  - Schedule in the League tab: your games, all games, results, and a Play button for each open one.
+  - A league can have all 32 clubs, with or without a GM. GMs can join and leave during the season.
+  - Subs: the admin names a player who plays for a club while its GM is away. The League tab says for which club you play.
+  - Games nobody played can be closed out by the admin: the server simulates them from the league roster's ratings, with
+    player stats. They count and are marked "sim".
+  - When you cannot start a game, the button is grey and says why.
+  - All GMs need this version.
+- **League admin page:**
+  - The league's roster as a sheet (clubs and numbers), or in Excel (clubs, numbers and every rating, out and in).
+  - Ratings can come from the server's roster. The history shows who changed what and when, and can go back.
+  - The schedule: everyone against everyone, the NHL calendar, or your own sheet, with who met whom.
+  - The page has the look of the Overtime app and works on a phone.
+- **Notes beside the Build dropdown** (Setup, Boost performance), each shown only while it applies. Thanks to Kravickas:
   - The Kravickas build is chosen and Submit draw interval is not 4294967295, which is auto on that build. Click the
     number to copy it, then paste it in Game settings, Experimental.
   - Your own Renderer from Folders plays instead of the build chosen: it has its own data folder (Renderer data set
@@ -15,10 +35,24 @@ What changed in each version, for players.
 
 ### Changed
 
+- **The app buttons at the top left name the games:** NHL Legacy PC, NHL 19 PC, NHL 27 PC. Smaller windows show short names; before,
+  only the icons. Point at a button to see the app's name.
 - **Submit draw interval takes values up to 4294967295** (Game settings, Experimental). The limit was 100000.
+
+- **An incomplete game no longer starts.** Overtime checks that all archives of the game and of update 1.60 are there and whole,
+  and says what is missing. Before, NHL 19 crashed at start.
+- **After a start where NHL 19 could not read its own files**, Play asks first and says what to install again.
+- **A shadPS4 from before November 2024 is not started any more:** it does not know Overtime's start command. Play starts
+  the Overtime build instead.
+- **Crash reports name the emulator build** also for Overtime Native v3.
 
 ### Fixed
 
+- **Player stats go to the right game** when a rematch starts right after a game. (server)
+- **A Versus lobby whose host left** keeps the automatic match setup: the player who stayed sets it for the next game. Before, the
+  two games had to have equal patches and emulators.
+- **False warning on the Overtime roster.** 1.06.0 marked the server's roster "31 teams" and said New Season crashes
+  with it. The roster has Seattle and all 32 teams; the mark is gone. Older custom rosters without Seattle keep it.
 - **Choosing a build while your own Renderer plays** no longer says that Play NHL 19 gets that build first.
 - **The Boost performance card follows Game settings at once.** After a save it could show the old values, such as the
   frame rate, until something else refreshed it.

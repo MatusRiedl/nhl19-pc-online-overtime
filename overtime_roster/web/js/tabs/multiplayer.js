@@ -508,6 +508,14 @@ export function rosterDiffer(l) {
     + `the main menu, open it again and press PLAY: the game then downloads ${whose}.`;
 }
 
+// a league game's lobby (1.06.1): the league, the game's number, the clubs, and which club to pick in the game
+function LeagueGame({ g }) {
+  return html`<div class=${cls('mp-notice', g.no ? 'info' : 'caution')}><span class="sp">
+    <b>${g.name}${g.no ? ` · game ${g.no}` : ''}</b>: ${g.away} (${g.away_gm}) at ${g.home} (${g.home_gm})${g.date && `, ${g.date}`}.
+    ${g.no ? html` <b>Pick ${g.club}</b> in the game: with another club the game does not count.`
+      : ' You two have no league game left, so another game here is an exhibition.'}</span></div>`;
+}
+
 function Lobby({ s }) {
   const l = s.lobby;
   const launching = l.state === 'launching' || l.state === 'matched';
@@ -515,20 +523,24 @@ function Lobby({ s }) {
   const differ = l.waiting && /ROSTERCRC/.test(l.waiting);
   const chel = l.kind === 'chel';
   const canReady = l.state === 'full' || (chel && l.state === 'open');   // a CHEL party may be one player
-  return html`<${Card} n=${2} title=${chel ? 'Lobby · CHEL' : 'Lobby'} className="mp-stage"
+  return html`<${Card} n=${2} title=${chel ? 'Lobby · CHEL' : l.league ? 'Lobby · League game' : 'Lobby'} className="mp-stage"
       aside=${html`<${Tag} tone=${chip.tone}>${chip.text}<//>${l.waiting && html` <${Tag} tone="caution">${l.waiting}<//>`}`}>
     <div class="mp-body">
+      ${l.league && html`<${LeagueGame} g=${l.league}/>`}
       ${chel && l.wrong_mode && html`<div class="mp-notice bad"><b>Wrong mode</b><span>${l.waiting}</span></div>`}
       ${chel && l.bench && launching && html`<div class="mp-notice info"><span class="sp"><b>The others started without you.</b></span></div>`}
       ${chel && html`<${ChelPath} l=${l}/>`}
       ${chel && html`<${Countdown} l=${l}/>`}
       ${chel ? html`<${ChelPlayers} l=${l} launching=${launching}/>` : html`<div class="mp-players">
         ${l.players.map((p) => html`<${Player} key=${p.name + p.you} p=${p} launching=${launching}/>`)}
-        ${l.players.length < 2 && html`<div class="mp-player empty">Waiting for a friend</div>`}
+        ${l.players.length < 2 && html`<div class="mp-player empty">${l.league ? `Waiting for ${l.league.them}: their League tab says you are here` : 'Waiting for a friend'}</div>`}
       </div>`}
       ${differ && html`<div class="mp-note warn">${rosterDiffer(l)}</div>`}
+      ${!chel && l.goalie && !launching && html`<${Option} on=${l.goalie.on} title="I play goalie only"
+        sub="On Game Setup press L3, pick G, then press ✕ (READY) yourself. Already searching? Press ○ first. The computer plays your skaters."
+        onChange=${(v) => call('mp_set_goalie', v)}/>`}
       ${!launching && html`<div class="mp-row">
-        ${l.state === 'open' && !chel && html`<${Button} kind="gold" big disabled>Waiting for a friend<//>`}
+        ${l.state === 'open' && !chel && html`<${Button} kind="gold" big disabled>${l.league ? `Waiting for ${l.league.them}` : 'Waiting for a friend'}<//>`}
         ${canReady && !l.me_ready && html`<${Button} kind="gold" big disabled=${!!s.busy}
           onClick=${() => call('mp_ready', true)}>${s.prep ? 'Getting ready...' : 'Ready'}<//>`}
         ${canReady && l.me_ready && html`<${Button} kind="gold" big disabled>${chel ? (l.split ? 'Waiting for both sides' : l.players.length < 2 ? 'Waiting for friends' : 'Waiting for the others') : `Waiting for ${l.partner}`}<//>
@@ -564,7 +576,7 @@ function RosterRule({ roster }) {
     <span class="mp-rule-label caps">Roster</span>
     ${roster.edit
       ? html`<${Select} value=${roster.mode} options=${ROSTER_OPTIONS} onChange=${(v) => call('mp_roster_mode', v)}/>`
-      : html`<span class="mp-rule-value">${picked ? picked.label : roster.mode}</span>`}
+      : html`<span class="mp-rule-value">${roster.mode === 'league' ? 'League roster' : picked ? picked.label : roster.mode}</span>`}
   </label>`;
 }
 
@@ -604,6 +616,7 @@ function NetNote({ net, host, hostName }) {
 // 0.98.0 (a tester: the host's changes did not reach the match): the host sees what Ready sent (or will send) and its
 // CRC; a change after Ready un-readies them (Python), so the match never plays an older roster than the one open here
 function RosterNote({ roster, host, hostName }) {
+  if (roster.mode === 'league') return html`<div class="mp-note">Both games download the league's newest roster when you press PLAY.</div>`;
   if (roster.mode !== 'host') return null;
   const crc = roster.crc ? ` (CRC ${roster.crc})` : '';
   if (!host) {

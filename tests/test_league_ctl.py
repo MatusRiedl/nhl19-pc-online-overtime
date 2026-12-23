@@ -28,6 +28,8 @@ class FakeClient:
         self.asked = []
         self.down = None
         self.lines = True
+        self.schedule = None        # a server before 1.06.1
+        self.mine = None
 
     def leagues(self):
         self.asked.append('leagues')
@@ -44,7 +46,13 @@ class FakeClient:
                                'ga': 2, 'diff': 1},
                               {'club': 'BOS', 'gm': 'Ice', 'gp': 1, 'w': 0, 'l': 0, 'ol': 1, 'pts': 1, 'gf': 2,
                                'ga': 3, 'diff': -1}],
-                'games': [GAME, OLD], 'leaders': LEADERS if self.lines else None, 'boxes': [7] if self.lines else []}
+                **({} if self.schedule is None else {'schedule': self.schedule}), 'games': [GAME, OLD], 'leaders': LEADERS if self.lines else None, 'boxes': [7] if self.lines else []}
+
+    def league_me(self, lid, ext):
+        self.asked.append(('me', lid, ext))
+        if self.mine is None:
+            raise LC.LobbyRefused(404, 'no such page')
+        return self.mine
 
     def league_game(self, lid, gid):
         self.asked.append(('game', lid, gid))
@@ -184,3 +192,147 @@ def test_a_pick_during_a_refresh_stays(lg):
     lg.fake.league = slow
     lg.refresh()
     assert lg.view()['pick'] == 'old'
+
+
+# --- league games (1.06.1) --------------------------------------------------------------------------------------------------
+def row(no, home, away, **kw):
+    return {'no': no, 'home': home, 'home_gm': home.title(), 'away': away, 'away_gm': away.title(), 'date': None,
+            'round': None, 'state': 'open', 'note': None, 'game_id': None, 'home_goals': None, 'away_goals': None,
+            'ending': None, **kw}
+
+
+def opp(club, **kw):
+    return {'club': club, 'gm': club.title(), 'played': 0, 'open': 0, 'next': None, 'waiting': False, 'waiting_no': None,
+            'can': True, **kw}
+
+
+class Mp:
+    """The Multiplayer part as the League tab uses it."""
+    code = None
+
+    def __init__(self):
+        self.id, self.calls, self.answer = 77, [], {'ok': True}
+
+    def ext(self):
+        return self.id, 'log'
+
+    def play_league(self, *args):
+        self.calls.append(args)
+        return self.answer
+
+
+@pytest.fixture
+def gm(lg):
+    lg.ctl.parts['multiplayer'] = lg.mp = Mp()
+    lg.sent = []
+    lg.ctl.host = types.SimpleNamespace(send=lambda *a: lg.sent.append(a))
+    games = [row(1, 'TOR', 'BOS', state='played', game_id=7, home_goals=3, away_goals=2, ending='ot'),
+             row(2, 'MTL', 'TOR', date='2026-12-20'), row(3, 'BOS', 'TOR', date='2026-12-27'), row(4, 'TOR', 'NYR')]
+    lg.fake.schedule = games[:3] + [row(5, 'BOS', 'MTL')] + games[3:]
+    lg.fake.mine = {'club': 'TOR', 'gm': 'North', 'can': True, 'why': None, 'strict': True,
+                    'roster': {'version': 3, 'time': 1797900000}, 'games': games,
+                    'opponents': [opp('BOS', played=1, open=1, next=3), opp('MTL', open=1, next=2),
+                                  opp('NYR', open=1, next=4, can=False)]}
+    return lg
+
+
+def test_an_older_server_starts_no_league_games(gm):
+    gm.fake.schedule = gm.fake.mine = None
+    gm.shown()
+    v = gm.view()
+    assert v['play'] is None and v['schedule'] == [] and v['state'] == 'ok'
+
+
+def test_the_next_game_of_the_schedule_is_offered_first(gm):
+    gm.shown()
+    p = gm.view()['play']
+    assert [x['value'] for x in p['opponents']] == ['MTL', 'BOS'] and p['pick'] == 'MTL' and p['club'] == 'TOR'
+    assert p['note'] == 'Game 2: TOR at MTL, Dec 20. You two have not met yet.' and p['button'] == 'Play league game'
+    assert p['roster'].startswith('League roster: version 3')
+    assert gm.pick_opponent('BOS') == {'ok': True} and 'Game 3' in gm.view()['play']['note']
+    assert 'error' in gm.pick_opponent('XXX')
+
+
+def test_an_opponent_who_waits_comes_first_and_is_joined(gm):
+    gm.shown()
+    gm.fake.mine = dict(gm.fake.mine, opponents=[opp('MTL', open=1, next=2),
+                                                 opp('BOS', open=1, next=3, waiting=True, waiting_no=3)])
+    gm.look_mine()
+    p = gm.view()['play']
+    assert p['pick'] == 'BOS' and p['button'] == 'Join league game' and p['note'] == 'Bos waits in the lobby of game 3.'
+
+
+def test_the_schedule_says_what_i_can_start(gm):
+    gm.shown()
+    rows = {g['no']: g for g in gm.view()['schedule']}
+    assert list(rows) == [1, 2, 3, 5, 4]
+    assert rows[1]['score'] == '2 – 3' and rows[1]['ending'] == 'OT' and rows[1]['id'] == 7 and not rows[1]['play']
+    assert rows[2]['play'] and rows[3]['play'] and not rows[5]['mine'] and not rows[5]['play'] and not rows[4]['play']
+
+
+def test_play_opens_the_lobby_and_the_multiplayer_tab(gm):
+    gm.shown()
+    assert gm.play('MTL') == {'ok': True} and gm.play(None, 3) == {'ok': True}
+    assert gm.mp.calls == [('demo', 'MTL', None, None), ('demo', None, 3, None)] and gm.sent == [('goto', 'multiplayer')] * 2
+    gm.mp.answer = {'error': 'Game 3 was played already.'}
+    gm.play(None, 3)
+    assert gm.view()['play']['error'] == 'Game 3 was played already.' and len(gm.sent) == 2
+    assert 'error' in gm.play(None, 'x') and gm.play() == {'ok': False}
+
+
+def test_a_gm_who_also_subs_picks_the_club_with_the_opponent(gm):
+    gm.fake.mine = dict(gm.fake.mine, clubs=[{'club': 'TOR', 'sub': False}, {'club': 'BOS', 'sub': True}],
+                        opponents=[dict(opp('MTL', open=1, next=2), **{'as': 'TOR'}), dict(opp('MTL', open=1, next=5), **{'as': 'BOS'})])
+    gm.shown()
+    p = gm.view()['play']
+    assert [x['value'] for x in p['opponents']] == ['TOR:MTL', 'BOS:MTL'] and p['club'] == 'TOR'
+    assert p['opponents'][1]['label'].startswith('As BOS: MTL')
+    assert gm.pick_opponent('BOS:MTL') == {'ok': True} and gm.view()['play']['club'] == 'BOS'
+    gm.play('BOS:MTL')
+    assert gm.mp.calls == [('demo', 'MTL', None, 'BOS')]
+    rows = {g['no']: g for g in gm.view()['schedule']}
+    assert rows[5]['play'] and rows[2]['play'] and not rows[3]['play']       # 3: BOS at TOR, both mine
+
+
+def test_a_simulated_game_and_a_club_without_gm_are_marked(gm):
+    gm.fake.schedule = [row(1, 'TOR', 'BOS', state='played', game_id=-1, home_goals=3, away_goals=2, simulated=True),
+                        dict(row(2, 'MTL', 'TOR', playing=True), away_gm=None)]
+    gm.shown()
+    a, b = gm.view()['schedule']
+    assert a['sim'] and a['id'] == -1 and 'simulated' in a['title']
+    assert b['playing'] and not b['play'] and 'no GM' in b['title']
+
+
+def test_who_cannot_play_is_told_why(gm):
+    gm.fake.mine = dict(gm.fake.mine, can=False, why='This league has no roster yet.')
+    gm.shown()
+    p = gm.view()['play']
+    assert p['why'] == 'This league has no roster yet.' and p['off'] and p['button'] == 'Play league game'
+    gm.mp.id = None
+    gm.refresh()
+    assert 'Sign in to ShadNet' in gm.view()['play']['why'] and gm.view()['play']['off']
+
+
+def test_no_game_on_the_schedule_is_not_a_played_schedule(gm):
+    gm.fake.mine = dict(gm.fake.mine, games=[], opponents=[opp('MTL', can=False)])
+    gm.shown()
+    p = gm.view()['play']
+    assert p['off'] and 'No game with your club' in p['why']
+    gm.fake.mine = dict(gm.fake.mine, games=[row(1, 'TOR', 'BOS', state='played', game_id=7)])
+    gm.look_mine()
+    assert gm.view()['play']['why'].startswith('Your schedule is played')
+    gm.fake.mine = dict(gm.fake.mine, opponents=[])
+    gm.look_mine()
+    assert gm.view()['play']['why'] == 'Nobody else is in this league yet.'
+    gm.fake.mine = dict(gm.fake.mine, can=False, club=None, why='You are no GM of this league.')
+    gm.look_mine()
+    assert not gm.view()['play']['off']         # only the words, no button
+
+
+def test_the_servers_player_names_win_over_the_open_roster(lg, monkeypatch):
+    monkeypatch.setitem(LEADERS['skaters'][0], 'player', 'League Man')
+    monkeypatch.setitem(DETAIL['skaters'][0], 'player', 'League Man')
+    lg.shown()
+    v = lg.view()
+    assert v['leaders']['goals'][0]['name'] == 'League Man'
+    assert v['game']['skaters']['TOR'][0]['name'] == 'League Man' and v['game']['stars'][0]['name'] == 'League Man'
