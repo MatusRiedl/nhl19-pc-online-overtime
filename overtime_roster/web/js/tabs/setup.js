@@ -7,6 +7,7 @@ import { useSlice } from '../store.js';
 import { call } from '../bridge.js';
 import { Card, Button, PathText, Checkbox, Info, Modal, Segmented, Select, Switch, Tag } from '../ui.js';
 import { GameSettings, Controllers, Keyboard, GEAR_ICON, PAD_ICON, KEYS_ICON } from './emusettings.js';
+import { copyText } from '../logs.js';
 
 export const tip = 'Find NHL 19 and pick the roster you work on. Everything else follows them.';
 
@@ -259,6 +260,18 @@ function PictureRows({ p, off }) {
     ${(p.notes || []).length > 0 && html`<div class="su-news">${p.notes.join(' ')}</div>`}`;
 }
 
+// a value in a note, to paste elsewhere: a click copies it (the window has no text selection or right-click menu)
+function CopyValue({ text }) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    if (!said) return undefined;
+    const t = setTimeout(() => setSaid(''), 2000);
+    return () => clearTimeout(t);
+  }, [said]);
+  return html`<button type="button" class="su-copy" title="Click to copy"
+    onClick=${() => copyText(text).then((ok) => setSaid(ok ? 'Copied' : 'Not copied'))}>${text}</button>${said && html` <span role="status">${said}</span>`}`;
+}
+
 function BoostCard({ s }) {
   const b = s.boost;
   const [view, setView] = useState(null);     // 'game' | 'pad' | 'keys': the open settings view
@@ -278,6 +291,8 @@ function BoostCard({ s }) {
         <span class="su-st">Build</span>
         <${Select} className="su-buildpick" options=${builds} value=${b.build} disabled=${!b.can} title=${BUILD_TITLES[b.build] || ''}
           onChange=${(v) => call('setup_build', v)}/>
+        ${(b.notes || []).length > 0 && html`<span class="su-bnotes">${b.notes.map((n) => html`<span key=${n.text}
+          title=${n.title}>${n.text}${n.copy && html` <${CopyValue} text=${n.copy}/>`}</span>`)}</span>`}
         ${b.build === 'kravickas' && html`<span class="su-bacts"><span class="su-bal">Kravickas build:</span>
         <${Button} small kind="link" disabled=${!b.can_update}
           title=${b.updatable ? "Download Kravickas's newest build from his GitHub now" : 'For the Kravickas build. The Overtime Native builds come with Overtime releases: Play NHL 19 gets a new one by itself'}

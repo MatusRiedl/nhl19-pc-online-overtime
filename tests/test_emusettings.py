@@ -134,6 +134,12 @@ def test_coerce():
     assert emusettings.coerce(by['GPU.vblank_frequency'], '120') == 120
     with pytest.raises(emusettings.SettingsError):
         emusettings.coerce(by['GPU.vblank_frequency'], 144)
+    # Kravickas's build: 4294967295 (u32 ~0U) is auto
+    assert emusettings.coerce(by['GPU.submit_draw_interval'], 4294967295) == 4294967295
+    with pytest.raises(emusettings.SettingsError, match='from 0 to 4294967295'):
+        emusettings.coerce(by['GPU.submit_draw_interval'], 4294967296)
+    with pytest.raises(emusettings.SettingsError):
+        emusettings.coerce(by['GPU.submit_draw_interval'], -1)
     assert emusettings.coerce(by['Vulkan.gpu_id'], -1) == -1
     with pytest.raises(emusettings.SettingsError):
         emusettings.coerce(by['Vulkan.gpu_id'], -2)

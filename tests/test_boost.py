@@ -373,7 +373,12 @@ def test_a_portable_shadps4_keeps_playing_itself(sc, world, started):  # noqa: F
     sc.setup_set_emulator(str(world['emu']))
     sc.setup_play()
     assert started == [str(world['emu'])] and 'own user folder' in sc.ctl.said[-1][0]
-    assert 'own user folder' in card_of(sc)['text'] and sc.calls['installed'] == []
+    card = card_of(sc)
+    assert card['notes'][0]['title'] == str(world['emu']) and 'your own Renderer' in card['notes'][0]['text']
+    assert card['tone'] == 'good' and sc.calls['installed'] == []
+    said = len(sc.ctl.said)
+    sc.setup_build(boost.DEFAULT)       # not used: nothing says that Play gets it
+    assert len(sc.ctl.said) == said
 
 
 def test_the_play_button_is_grey_until_a_game_is_found(sc, world):  # noqa: F811
@@ -640,3 +645,57 @@ def test_a_portable_crashing_build_does_not_hold_play_or_the_switch(sc, monkeypa
     else:
         assert (exe, build) == (str(own), None) and 'own user folder' in why
         assert 'own user folder' in boost.refused(str(own))
+
+
+def test_the_submit_note_is_there_only_for_kravickas_without_auto(sc, world, monkeypatch):  # noqa: F811
+    from overtime_roster.app import emusettings
+    # Linux and macOS offer no Kravickas build: added here, so the notes are checked there too
+    monkeypatch.setitem(boost.BUILDS, 'kravickas', {'pack': boost.PACK, 'label': 'Kravickas', 'folder': ('boost',),
+                                                    'source': ''})
+    sc.setup_set_emulator(str(world['emu']))
+
+    def notes():
+        return [(n['text'], n['copy']) for n in card_of(sc)['notes']]
+    want = [('Set Submit draw interval to', '4294967295')]
+    sc.setup_build(boost.DEFAULT)
+    assert notes() == []
+    sc.setup_build('kravickas')
+    assert notes() == want
+    sc.setup_build(boost.DEFAULT)                                   # back: it clears
+    assert notes() == []
+    sc.setup_build('kravickas')
+    done = sc.emu_settings_save({emusettings.SUBMIT_ID: 4294967295})
+    assert done.get('ok') and notes() == []
+    sc.emu_settings_save({emusettings.SUBMIT_ID: 1000})
+    assert notes() == want
+
+
+@pytest.mark.parametrize('user_beside, data_set, own_plays', [(False, False, False), (False, True, True),
+                                                              (True, False, True), (True, True, True)])
+def test_the_own_renderer_note_is_there_only_while_it_plays(sc, monkeypatch, tmp_path, user_beside,  # noqa: F811
+                                                            data_set, own_plays):
+    own = tmp_path / 'own' / 'shadPS4.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'x')
+    if user_beside:
+        (own.parent / 'user').mkdir()
+    data = tmp_path / 'elsewhere' / 'user'
+    data.mkdir(parents=True)
+    monkeypatch.setattr(boost, 'crashing_exe', lambda exe: '')
+    monkeypatch.setitem(gamesetup._CUSTOM, 'data', str(data) if data_set else '')
+    sc.emulator, sc.found = str(own), {'game': None}
+    sc.build = boost.DEFAULT
+    notes = card_of(sc)['notes']
+    assert [n['title'] for n in notes] == ([str(own)] if own_plays else [])
+
+
+def test_get_newest_keeps_the_own_renderer_that_plays_in_use(sc, world):  # noqa: F811
+    # else Game settings and the notes would read the app build's data folder while Play starts the player's own
+    (world['emu'].parent / 'user').mkdir()
+    sc.setup_set_emulator(str(world['emu']))
+    exe = pathlib.Path(boost.exe_path(boost.DEFAULT))
+    exe.write_bytes(b'x')
+    sc._boost_applied(boost.DEFAULT, (str(exe), 'ab' * 32))
+    assert sc.boost['sha'][boost.DEFAULT] == 'ab' * 32
+    assert sc._play_exe()[0] == str(world['emu']) == sc.known_emulator()
+    assert sc._emu_user() == str(world['emu'].parent / 'user')
