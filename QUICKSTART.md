@@ -8,8 +8,8 @@ and a full roster editor. A free community project, brought to you by [Puck Peak
 
 - Windows 10 or 11 (Linux, Steam Deck and Mac: [below](#linux-steam-deck-and-mac)), a graphics card that runs
   NHL 19 in shadPS4, and about 10 GB of free memory while playing.
-- Your own NHL 19: **CUSA11126 with update 1.60**, as a game folder or as the game PKG plus the 1.60 update PKG.
-  The app refuses other versions.
+- Your own NHL 19 with **update 1.60**: the North American version (**CUSA11126**) or the European one (**CUSA11116**), as
+  a game folder or as the game PKG plus the 1.60 update PKG. Both play each other online.
 - About 20 GB of free disk space for the first Patch with every jersey pack on (about 15 GB of team art beside the
   game, about 5 GB in the app's own folder; an estimate). Less with packs switched off; Patch checks first.
 - Nothing else: the app downloads the emulator it plays on. A shadPS4 you already have works too.

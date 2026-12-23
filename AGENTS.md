@@ -1,6 +1,6 @@
 # Start here (for AI agents and new developers)
 
-**Puck Peak Overtime** brings NHL 19 (PS4, CUSA11126 v1.60, played on the shadPS4 emulator) back online and up to
+**Puck Peak Overtime** brings NHL 19 (PS4, CUSA11126 or CUSA11116 v1.60, played on the shadPS4 emulator) back online and up to
 today. Players start a Windows exe (**Overtime Roster**), point it at shadPS4 and their own NHL 19 dump, press
 **Patch**, and play on the Overtime community server with 32 teams and the 2026-27 calendars. The same app updates and
 edits rosters. Explain changes to the project owner in plain words, and leave decisions about publishing, credits and
