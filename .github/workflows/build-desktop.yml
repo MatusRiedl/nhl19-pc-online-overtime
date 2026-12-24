@@ -493,7 +493,7 @@ jobs:
           ./Shadps4-sdl.AppImage --appimage-extract >/dev/null
           prog=$(find squashfs-root -type f -name shadps4 | head -1); file "$prog"
           LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib" ldd "$prog" | grep 'not found' && { echo "::error::a library is missing"; exit 1; }
-          export HOME="$PWD/home" SDL_AUDIODRIVER=dummy; mkdir -p "$HOME"
+          export HOME="$PWD/home" SDL_AUDIODRIVER=dummy; mkdir -p "$HOME/.local/share"   # as on any desktop
           Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 & sleep 2
           code=0
           DISPLAY=:9 timeout -k 5 25 squashfs-root/AppRun --big-picture > ../emu.log 2>&1 || code=$?
