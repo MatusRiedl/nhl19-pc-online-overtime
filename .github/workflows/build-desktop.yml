@@ -31,9 +31,14 @@ on:
         description: 'Build shadPS4 for Linux and macOS (the pinned commit) instead of the app'
         type: boolean
         default: false
+      emulator_run:
+        description: 'Only test the Linux emulator an earlier run built: that run id (no build)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # the tools that pack the AppImage, pinned (2026-11-18)
@@ -57,7 +62,7 @@ env:
 
 jobs:
   linux:
-    if: ${{ !inputs.emulator }}
+    if: ${{ !inputs.emulator && !inputs.emulator_run }}
     runs-on: ubuntu-22.04     # the oldest system the app itself starts on (glibc 2.35); the emulator asks for 2.39
     steps:
       - uses: actions/checkout@v7
@@ -280,7 +285,7 @@ jobs:
           exit $code
 
   macos:
-    if: ${{ !inputs.emulator }}
+    if: ${{ !inputs.emulator && !inputs.emulator_run }}
     runs-on: ${{ inputs.mac_runner }}
     steps:
       - uses: actions/checkout@v7
@@ -450,3 +455,64 @@ jobs:
           name: shadps4-macos
           path: out/
           if-no-files-found: error
+
+  # The emulator an earlier run built (emulator_run), on SteamOS's base (Arch), Ubuntu and Fedora: unpacked as the app
+  # does it, every library found, and its own menu (big picture: no game needed) up for 25 s on a virtual screen with
+  # Mesa's software Vulkan. Speed, picture and a game's own start are not tested here.
+  emulator-smoke:
+    if: ${{ inputs.emulator_run != '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed xorg-server-xvfb mesa vulkan-swrast vulkan-icd-loader libpulse alsa-lib
+              libxcursor libxi libxss libxtst libxrandr libxkbcommon libdecor gawk file >/dev/null
+          - image: ubuntu:24.04
+            setup: apt-get update -qq && apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 libpulse0 libasound2t64
+              libxcursor1 libxi6 libxss1 libxtst6 libxrandr2 libxkbcommon0 libdecor-0-0 libgl1 libegl1 file >/dev/null
+          - image: fedora:latest
+            setup: dnf -y install xorg-x11-server-Xvfb mesa-vulkan-drivers vulkan-loader mesa-libGL mesa-libEGL
+              pulseaudio-libs alsa-lib libXcursor libXi libXScrnSaver libXtst libXrandr libxkbcommon libdecor gawk file >/dev/null
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: shadps4-linux
+          path: emu
+          run-id: ${{ inputs.emulator_run }}
+          github-token: ${{ github.token }}
+      - name: The system's libraries
+        timeout-minutes: 10
+        run: ${{ matrix.setup }}
+      - name: Unpacks, finds its libraries, and its menu stays up
+        timeout-minutes: 5
+        run: |
+          cd emu && sha256sum Shadps4-sdl.AppImage && chmod +x Shadps4-sdl.AppImage
+          ./Shadps4-sdl.AppImage --appimage-extract >/dev/null
+          prog=$(find squashfs-root -type f -name shadps4 | head -1); file "$prog"
+          LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib" ldd "$prog" | grep 'not found' && { echo "::error::a library is missing"; exit 1; }
+          export HOME="$PWD/home" SDL_AUDIODRIVER=dummy; mkdir -p "$HOME"
+          Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 & sleep 2
+          code=0
+          DISPLAY=:9 timeout -k 5 25 squashfs-root/AppRun --big-picture > ../emu.log 2>&1 || code=$?
+          tail -60 ../emu.log; echo "exit code $code (124 = still running when the time was up)"
+          [ "$code" = 124 ] || { echo "::error::the emulator ended by itself"; exit 1; }
+
+  # Why Native v2 without #5783 ends about a second after NHL 19 starts: an unlocked std::unordered_map read while it
+  # grows (tools/linux/equeue_race.cpp has the pattern, not the emulator's code). The old one must fail, the locked one pass.
+  emulator-race:
+    if: ${{ inputs.emulator_run != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: The old pattern fails, the locked one does not
+        timeout-minutes: 5
+        run: |
+          g++ -std=c++20 -O1 -g -pthread -fsanitize=address tools/linux/equeue_race.cpp -o race_old
+          g++ -std=c++20 -O1 -g -pthread -fsanitize=address -DFIXED tools/linux/equeue_race.cpp -o race_fixed
+          bad=0; for i in 1 2 3 4 5; do timeout 40 ./race_old 2000 > old.$i 2>&1 || bad=$((bad+1)); done
+          echo "old pattern failed $bad of 5"; grep -h -m1 'ERROR: AddressSanitizer' old.* | sort | uniq -c || true
+          for i in 1 2 3; do timeout 60 ./race_fixed 2000; done
+          [ "$bad" -gt 0 ]
