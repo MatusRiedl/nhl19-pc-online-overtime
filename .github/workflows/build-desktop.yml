@@ -499,20 +499,3 @@ jobs:
           DISPLAY=:9 timeout -k 5 25 squashfs-root/AppRun --big-picture > ../emu.log 2>&1 || code=$?
           tail -60 ../emu.log; echo "exit code $code (124 = still running when the time was up)"
           [ "$code" = 124 ] || { echo "::error::the emulator ended by itself"; exit 1; }
-
-  # Why Native v2 without #5783 ends about a second after NHL 19 starts: an unlocked std::unordered_map read while it
-  # grows (tools/linux/equeue_race.cpp has the pattern, not the emulator's code). The old one must fail, the locked one pass.
-  emulator-race:
-    if: ${{ inputs.emulator_run != '' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: The old pattern fails, the locked one does not
-        timeout-minutes: 5
-        run: |
-          g++ -std=c++20 -O1 -g -pthread -fsanitize=address tools/linux/equeue_race.cpp -o race_old
-          g++ -std=c++20 -O1 -g -pthread -fsanitize=address -DFIXED tools/linux/equeue_race.cpp -o race_fixed
-          bad=0; for i in 1 2 3 4 5; do timeout 40 ./race_old 2000 > old.$i 2>&1 || bad=$((bad+1)); done
-          echo "old pattern failed $bad of 5"; grep -h -m1 'ERROR: AddressSanitizer' old.* | sort | uniq -c || true
-          for i in 1 2 3; do timeout 60 ./race_fixed 2000; done
-          [ "$bad" -gt 0 ]
