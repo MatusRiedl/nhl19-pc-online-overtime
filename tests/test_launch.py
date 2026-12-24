@@ -624,6 +624,7 @@ def test_outside_windows_the_emulators_stderr_is_kept_and_its_stdout_quiet(world
     monkeypatch.setattr(sys, 'platform', 'win32')
     for name in ('DETACHED_PROCESS', 'CREATE_NEW_PROCESS_GROUP'):     # the Windows half on a Linux or macOS runner
         monkeypatch.setattr(subprocess, name, getattr(subprocess, name, 0), raising=False)
+    monkeypatch.setattr(launch.emufile, 'fuse_here', lambda: True)     # shutil.which cannot play Windows there
     assert 'stderr' not in go() and 'stdout' not in calls[-1]
 
 

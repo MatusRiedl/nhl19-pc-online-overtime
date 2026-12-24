@@ -2,6 +2,7 @@
 DLSS one beside the v3 build before a start (never beside the player's own shadPS4), the Boost card's Picture block."""
 import json
 import os
+import sys
 import zipfile
 
 import pytest
@@ -10,6 +11,8 @@ from overtime_roster.app import boost, dlssfiles, emufile, emusettings, gamesetu
 
 from test_setup_controller import sc, world  # noqa: F401  (fixtures)
 
+# DLSS comes only with Overtime Native v3, which is a Windows build: elsewhere the build list has no such card
+windows_only = pytest.mark.skipif(sys.platform != 'win32', reason='Overtime Native v3 is a Windows build')
 DLL = b'MZ' + b'\0' * (dlssfiles.MIN_BYTES + 10)
 
 
@@ -39,6 +42,7 @@ def test_a_file_is_taken_only_by_its_name_header_and_size(home):
     assert dlssfiles.here('dlss5') == ''
 
 
+@windows_only
 def test_added_kept_beside_the_v3_build_and_removed(home):
     kept = dlssfiles.add('dlss', dll(home / 'game', 'nvngx_dlss.dll'))
     assert kept == dlssfiles.path('dlss') and dlssfiles.here('dlss') == kept
@@ -79,6 +83,7 @@ def config(sc):
         return json.load(f)['GPU']
 
 
+@windows_only
 def test_the_picture_block_on_the_boost_card(sc, monkeypatch, tmp_path):
     monkeypatch.setattr(sc, '_gpu', {'name': 'NVIDIA GeForce RTX 3080', 'rtx': 30, 'dlss': True, 'dlss5': True,
                                      'dlss5_compat': True, 'framegen': False})
@@ -176,6 +181,7 @@ RTX30 = {'name': 'NVIDIA GeForce RTX 3080', 'rtx': 30, 'dlss': True, 'dlss5': Tr
          'framegen': False}
 
 
+@windows_only
 def test_turning_dlss_on_downloads_the_servers_file_first(sc, monkeypatch, tmp_path):
     from overtime_roster.app import gpuinfo, packdownload
     monkeypatch.setattr(sc, '_gpu', dict(RTX30))
@@ -201,6 +207,7 @@ def test_turning_dlss_on_downloads_the_servers_file_first(sc, monkeypatch, tmp_p
     assert sc.setup_upscaler('dlss') == {'ok': True}           # here now: no second download
 
 
+@windows_only
 def test_a_file_the_server_does_not_offer_keeps_the_add_your_own_flow(sc, monkeypatch, tmp_path):
     from overtime_roster.app import packdownload
     monkeypatch.setattr(sc, '_gpu', dict(RTX30))
@@ -246,6 +253,7 @@ def test_dlss_quality_names_each_resolution_that_fits_the_screen_by_its_mode():
     assert SC.dlss_quality(1440)[0]['title'].startswith('Renders at 1280x720')
 
 
+@windows_only
 def test_the_dlss_quality_row_shows_with_dlss_and_sets_the_resolution(sc, monkeypatch):
     from overtime_roster.app import gpuinfo
     monkeypatch.setattr(sc, '_gpu', dict(RTX30))
@@ -261,6 +269,7 @@ def test_the_dlss_quality_row_shows_with_dlss_and_sets_the_resolution(sc, monkey
     assert sc._boost_card(str(sc.world['emu']))['picture']['resolution'] == 1440
 
 
+@windows_only
 def test_a_resolution_above_the_screen_says_dlss_does_not_run_there(sc, monkeypatch):
     """Owner 2026-11-25: "why i cant use DLSS when i change resolution?": at 2160p on a 1440 screen Native v3 skips DLSS
     (the picture is bigger than the window) and the DLSS quality row had nothing picked and no word why."""
@@ -344,6 +353,7 @@ def test_the_frame_generation_pack_is_checked_and_unpacked(home):
     assert not os.path.exists(kept + '.part') and not os.path.exists(os.path.join(home, 'sl.pcl.dll'))
 
 
+@windows_only
 def test_frame_generation_files_beside_the_v3_build_and_removed(home):
     dlssfiles.fg_unpack(fg_pack(home / 'fg.zip'))
     v3 = boost.exe_path(boost.NATIVE3)
@@ -386,6 +396,7 @@ def test_fg_fetch_downloads_and_unpacks_the_servers_pack(home):
     assert dlssfiles.fg_here()      # the unpacked files from before stay
 
 
+@windows_only
 def test_the_frame_generation_row_by_card(sc, monkeypatch):
     from overtime_roster.app import setup_controller as SC
     monkeypatch.setattr(SC, 'FRAME_GEN', True)
@@ -418,6 +429,7 @@ def test_the_frame_generation_row_by_card(sc, monkeypatch):
     assert 'error' in sc.setup_frame_gen(1)
 
 
+@windows_only
 def test_turning_frame_generation_on_downloads_its_files_first(sc, monkeypatch, tmp_path):
     import shutil
     from overtime_roster.app import packdownload
