@@ -44,9 +44,10 @@ env:
   NODATA: ${{ inputs.data && ' ' || '--nodata' }}
   # apt with its own time limits: GitHub's Ubuntu mirror went silent on 2026-11-19 and a step waited 91 minutes
   APT: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120
-  # the emulator the packs are built from: Overtime Native v2 (GPL-2.0-or-later, its sources are that repository)
+  # the emulator the packs are built from: Overtime Native v2 + upstream #5783, the Linux start crash (branch
+  # overtime-native-v2-r2; GPL-2.0-or-later, its sources are that repository)
   EMU_REPO: MatusRiedl/shadPS4
-  EMU_COMMIT: d1d3168adf53cfd38e53fed61e463d1b5319a3d8
+  EMU_COMMIT: 0c96c2eaa62a4be1af8fa00b8115df9ee9470bcb
   # what a desktop system has and a build machine may lack: the libraries Qt's window and its web view load (libgbm1
   # and libx11-xcb1 among them: the AppImage takes those from the player's system, bundle.json "from_host")
   QT_LIBS: >-
